@@ -2,15 +2,15 @@
 name: model-channel-sync
 description: >-
   管理 AI 模型渠道（provider）配置：①提取真正可用的免费/零价模型（抓取 → 筛选 → 连通性实测 → 剔除不可用 → 给出结论）；
-  ②以 pi 等平台配置为基准，同步/更新渠道、模型、APIKEY 到多个 agent 工具（pi、zcode、dsh、omp、opencode、mimocode、qoder、codebuddy、dbx、atomcode 等）的配置文件。
+  ②以 pi 等平台配置为基准，同步/更新渠道、模型、APIKEY 到多个 agent 工具（pi、zcode、dsh、omp、opencode、mimocode、kilo CLI、qoder、codebuddy、dbx、atomcode 等）的配置文件。
   凡用户提到"获取/提取/列出 XX 渠道免费模型"、"从价格判断免费模型"、"查价格为零的模型"、"有哪些免费模型可用"、
-  "给 XX 渠道加免费模型"、"这个免费模型能用吗/测试一下"、"把模型更新到 pi/omp/opencode/mimocode/dsh/zcode/qoder/codebuddy/dbx/atomcode"、
+  "给 XX 渠道加免费模型"、"这个免费模型能用吗/测试一下"、"把模型更新到 pi/omp/opencode/mimocode/kilo CLI/dsh/zcode/qoder/codebuddy/dbx/atomcode"、
   "以 pi 为基准更新 XX 渠道"、"同步渠道/模型/APIKEY 到 XX"、"更新 XX 的 APIKEY"、
-  "同步到 mimocode / 覆盖 mimocode 的提供商 / pi 同步到 mimocode"时，都应使用此技能。
+  "同步到 mimocode / 覆盖 mimocode 的提供商 / pi 同步到 mimocode / 同步到 kilo CLI / 修复 kilo CLI 配置 / 把 opencode 配置迁移到 kilo CLI"时，都应使用此技能。
   支持配置文件中所有 OpenAI 兼容渠道（openrouter、kilo、opencode、newapi、nvidia、atomgit 等）。
 compatibility: Requires curl, python3 (with PyYAML), and network access to provider APIs.
 metadata:
-  version: "1.11.0"
+  version: "1.12.0"
 ---
 
 # 模型渠道配置管理（免费提取与多工具同步）
@@ -20,15 +20,17 @@ metadata:
 
 本技能涉及两个容易混淆的概念，先明确：
 
-**平台（platform）**：AI 编码**工具**本身，指读写的配置文件所属软件，如 pi、omp（Oh My Pi）、opencode、mimocode、dsh、zcode、qoder、codebuddy、dbx、atomcode。平台负责**消费**模型（调用模型做编码/对话），本身不提供模型。
+**平台（platform）**：AI 编码**工具**本身，指读写的配置文件所属软件，如 pi、omp（Oh My Pi）、opencode、mimocode、kilo CLI（Kilo Code 命令行工具，opencode v1.18.x 的 fork，用 V1 配置结构）、dsh、zcode、qoder、codebuddy、dbx、atomcode。平台负责**消费**模型（调用模型做编码/对话），本身不提供模型。
 
 **渠道（channel / provider）**：**模型提供商**，含中转站（如 openrouter、newapi、kilo、ds2api），是平台配置文件 `providers`（或等价字段）下的某个 key。渠道负责**提供**模型（`baseUrl` + `apiKey` 指向的 AI 服务），一个平台可接入多个渠道。
+
+> **特别提醒**：本技能中单独出现的"kilo"指**模型提供商渠道**（`fetch_free.py` 的上游免费渠道）；"**kilo CLI**"指**工具平台**。二者不是一回事，同步到 kilo CLI 时仍以 pi 为渠道/模型基准。
 
 > 关系：**一个平台接入多个渠道，每个渠道提供一批模型**。本文所有"渠道"均指模型提供商；"平台"均指 pi/omp 等工具。同步方向通常为**以 pi 平台配置为基准 → 同步到其它平台**，同步的是**渠道及其模型**（同一渠道可被多个平台共用）。
 
 **目录结构**：
-- `scripts/` — 各工具同步脚本（幂等，自动备份+断言校验）、上游免费模型提取脚本 `fetch_free.py`，与模型清单/可用性实测脚本 `model_probe.py`（`list <渠道>` 拉 /models 完整清单并标注免费判定与生图剔除；`test <渠道> [模型id ...]` 逐个 chat 实测并按 429 可用/404 生图/403 套餐不可用规则输出小结；渠道配置默认读 pi，也可 `--base-url/--api-key` 指定）
-- `references/` — 各平台配置结构详细参考（按需加载，写配置前先读对应文件）
+- `scripts/` — 各工具同步脚本（幂等，自动备份+断言校验）、上游免费模型提取脚本 `fetch_free.py`，模型清单/可用性实测脚本 `model_probe.py`（`list <渠道>` 拉 /models 完整清单并标注免费判定与生图剔除；`test <渠道> [模型id ...]` 逐个 chat 实测并按 429 可用/404 生图/403 套餐不可用规则输出小结；渠道配置默认读 pi，也可 `--base-url/--api-key` 指定），与**密钥轮换脚本 `update-channel-key.py`**（把某渠道在写死明文的平台配置中更新为环境变量现值，见下「密钥轮换」章节）；`sync-pi-to-kilo.py` 负责 kilo CLI 的 V1 结构同步与 V2→V1 迁移
+- `references/` — 各平台配置结构详细参考（按需加载，写配置前先读对应文件；kilo CLI 见 `references/kilo.md`）
 
 ## 触发时机
 
@@ -37,12 +39,13 @@ metadata:
 - "从价格中判断哪些是免费模型"
 - "XX 渠道有哪些免费模型可用"
 - "给 pi/omp 的 XX 渠道添加免费模型"
-- "把这个免费模型更新到 opencode / pi / omp / dsh"
+- "把这个免费模型更新到 opencode / pi / omp / kilo CLI / dsh"
 - "这个免费模型能用吗 / 测试一下这个模型"
 - "以 pi 平台的配置为基准，更新 XX 平台的提供商及模型"
 - "同步渠道/模型/APIKEY 到 XX"
 - "更新 XX 的 APIKEY"
 - "把模型同步到 mimocode / 覆盖 mimocode 的 provider"
+- "把模型同步到 kilo CLI / 修复 kilo CLI 的 V2 配置 / 把 opencode 配置迁移到 kilo CLI"
 
 ## 前置步骤：确认渠道、筛选方式与目标工具（必须）
 
@@ -78,6 +81,7 @@ metadata:
 | omp (Oh My Pi) | `~/.omp/agent/models.yml` | `references/omp.md` |
 | opencode | `~/.config/opencode/opencode.json` | `references/opencode.md` |
 | mimocode | `~/.config/mimocode/mimocode.jsonc` | `references/mimocode.md` |
+| kilo CLI | `~/.config/kilo/kilo.jsonc`（主推）；`~/.config/kilo/opencode.json`（legacy 可读，脚本按现状沿用） | `references/kilo.md` |
 | dsh (DeepSeek Harness) | `~/.dsh/profiles/web/cordis.patch.yml`（profile patch 层） | `references/dsh.md` |
 | zcode | `~/.zcode/v2/provider_config.json` | `references/zcode.md` |
 | qoder | `~/.qoder/settings.json`（国外版）与 `~/.qoder-cn/settings.json`（国内版） | `references/qoder.md` |
@@ -90,6 +94,7 @@ metadata:
 > qoder 是同一软件的国外版（`~/.qoder`）与国内版（`~/.qoder-cn`），结构相同；**按目录存在情况同步，都存在则都同步**。
 > 注意：dsh 的渠道配置不来自 pi 的 `models.json`，读取 baseUrl/apiKey 应以 `~/.dsh/profiles/<profile>/cordis.patch.yml` 为准（CLI 启动默认 profile 为 `web`；Electron 桌面版为 `desktop`，该 profile 由桌面应用专管）；zcode 同理。
 > atomcode 的配置是 **TOML**（`~/.atomcode/config.toml`），采用「账号 + 模型剖面」新式结构；密钥只写 `$VAR` 形式引用（不落明文），改动后需 `/reload` 或重启才生效；详见 `references/atomcode.md`。
+> kilo CLI 是 opencode v1.18.x fork，配置必须用 V1 结构（`provider`/`npm`/`options`/`id`），opencode V2 的 `providers`/`plugins`/`package`/`settings`/`modelID` 会被 `kilo config check` 判为 `Unrecognized keys`；`sync-pi-to-kilo.py` 检测到 V2 时自动迁移。此处的"kilo CLI"与渠道列表中的"kilo"（模型提供商）无关。
 
 ## 依赖
 
@@ -131,6 +136,7 @@ metadata:
 | omp (Oh My Pi) | https://omp.sh/docs/custom-models |
 | opencode | https://opencode.ai/v2/docs/models 、https://opencode.ai/v2/docs/providers 、https://opencode.ai/v2/docs/migrate-v1 |
 | mimocode | https://mimo.xiaomi.com/mimocode/config.json （schema） |
+| kilo CLI | https://kilo.ai/docs/code-with-ai/agents/custom-models 、https://app.kilo.ai/config.json （schema） |
 | dsh（DeepSeek Harness） | https://deepseek-harness.github.io/deepseek-harness/guide/providers ；中文源：https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.zh.md （字段全集见 config-catalog 的 `dsh-llm-pi-ai`/`PiAiCompatProfile`） |
 | zcode | GitHub 源码：https://github.com/zai-org/ZCode （schema 入口：`packages/provider/src/config/provider-data-schema.ts`、`packages/provider/src/config/rule-data-schema.ts`、`packages/shared/src/model-config.ts`） |
 | qoder | —（providers 段为 BYOK 存储，以 `references/qoder.md` 为准） |
@@ -289,6 +295,7 @@ done
 | omp | `references/omp.md` | `providers.{渠道}.models` YAML 列表 `{id, name}` | env 变量名**裸形式**（不带 `$`），保留 omp 现有引用（env 名可能不同，如 omp kilo 用 `NVIDIA_API_KEY`，不可覆盖） |
 | opencode | `references/opencode.md` | v2：`providers.{渠道}.models` 对象 map（key=id，value `{modelID, name, family}`）；provider 缺 `package` 时补 `aisdk:@ai-sdk/openai-compatible`（`settings` 存 apiKey/baseURL） | 保留 `{env:XXX}` 占位符 |
 | mimocode | `references/mimocode.md` | **不从 pi 直写**；经 opencode 中转后 `provider` 整块覆盖 | **写死明文实值**（解析 `{env:VAR}` / `!echo` 占位符） |
+| kilo CLI | `references/kilo.md` | V1：`provider.{渠道}.models` 对象 map（key=id，value `{id, name, family, limit?}`）；provider 缺 `npm` 补 `@ai-sdk/openai-compatible`（**无** `aisdk:` 前缀）、`options` 存 apiKey/baseURL；写前自动 V2→V1 迁移（`plugins`→`plugin`、`package`→`npm`、`settings`→`options`、`modelID`→`id`），context-only 的 `limit` 省略 | 保留 `{env:VAR}` 占位符（pi 的 `!echo -n "$VAR"` 转 `{env:VAR}`，不解析明文） |
 | dsh | `references/dsh.md` | patch 条目 `id: llm-pi-ai` → `config.providers.{渠道}.models` 列表（条目 `{id, name?, contextWindow?, maxTokens?, input?}`，脚本同步 pi 原装参数；`reasoningEfforts`/`compat` 不在脚本范围） | **不写密钥**：只用 `apiKeyEnv` 引用环境变量（明文另有 `.credentials.yaml`，见下） |
 | zcode | `references/zcode.md` | 规则式（`personalModelIds`/`modelOrder` + `providerModelRules`） | **写死明文实值**（不支持 env 引用） |
 | qoder | `references/qoder.md` | `providers.{qoder-custom-{UUID}}.models` 数组（id 字段名为 `model`） | **写死明文实值**（渠道顶层） |
@@ -297,11 +304,11 @@ done
 | atomcode | `references/atomcode.md` | TOML 新式结构：`[provider_accounts.<账号id>]`（provider/base_url）+ `[models."<账号id>/<模型id>"]`（account/model/display_name/context_window/supports_vision）；文本级追加（环境无 TOML 写入库），原文件逐字保留 | 只写 `$VAR` 形式引用（从 pi 的 `!echo -n "$VAR"` 提取变量名），**不落明文密钥** |
 
 **共同规则：**
-- 只写**用户级（全局）**配置，**禁止修改项目级/工作区内的配置文件**（pi/omp/opencode/dsh/zcode/qoder/codebuddy/dbx/atomcode 全部适用）
+- 只写**用户级（全局）**配置，**禁止修改项目级/工作区内的配置文件**（pi/omp/opencode/mimocode/kilo CLI/dsh/zcode/qoder/codebuddy/dbx/atomcode 全部适用）
 - 只合并/新增模型条目，保留已有条目不变；同步为**合并式（只增不删）**，上游下架的模型不会自动移除，需清理时手动处理（**mimocode 例外**：经 opencode 覆盖，整块替换）
-- **完全替换模式（`--replace`）**：加 `--replace` 时以 pi 为基准**完全替换**目标平台渠道/模型——① 删除 pi 没有的渠道（`KEEP_CHANNELS` 指定保留，默认 `{'magpie'}` 保留渠道但跳过模型更新）；② 删除 pi 有的渠道中 pi 没有的模型；③ 自动创建 pi 有但目标没有的渠道；④ 断言放行（允许删除而非只增）。当前已支持：`sync-pi-to-omp.py`、`sync-pi-to-opencode.py`（均含自动创建新渠道）；zcode/qoder/codebuddy/dbx/dsh 的替换用结构化重写脚本完成（见下方"完全替换（结构化）"）。**未加 `--replace` 默认仍是合并式**。atomcode 只有合并式（TOML 无写入库，脚本走文本级追加，未实现 `--replace`）。
+- **完全替换模式（`--replace`）**：加 `--replace` 时以 pi 为基准**完全替换**目标平台渠道/模型——① 删除 pi 没有的渠道（`KEEP_CHANNELS` 指定保留，默认 `{'magpie'}` 保留渠道但跳过模型更新）；② 删除 pi 有的渠道中 pi 没有的模型；③ 自动创建 pi 有但目标没有的渠道；④ 断言放行（允许删除而非只增）。当前已支持：`sync-pi-to-omp.py`、`sync-pi-to-opencode.py`、`sync-pi-to-kilo.py`（均含自动创建新渠道）；zcode/qoder/codebuddy/dbx/dsh 的替换用结构化重写脚本完成（见下方"完全替换（结构化）"）。**未加 `--replace` 默认仍是合并式**。atomcode 只有合并式（TOML 无写入库，脚本走文本级追加，未实现 `--replace`）。
 - 若 API 返回的模型包含 maxTokens、contextWindow 等参数字段，同步写入时一并更新到配置文件中（字段映射见各参考文件；渠道特定规则中注明的除外，如 Sense 渠道不写 `reasoning`/`maxTokens`）
-- 渠道级字段（baseURL/kind/compat/npm 等）：已有值不更新，仅目标缺失/为空时补入（opencode v2 的 `package` 缺失时补默认适配器 `aisdk:@ai-sdk/openai-compatible`；mimocode 的 `npm` 缺失时补 `@ai-sdk/openai-compatible`）
+- 渠道级字段（baseURL/kind/compat/npm 等）：已有值不更新，仅目标缺失/为空时补入（opencode v2 的 `package` 缺失时补默认适配器 `aisdk:@ai-sdk/openai-compatible`；mimocode 的 `npm` 缺失时补 `@ai-sdk/openai-compatible`；kilo CLI 的 `npm` 缺失时补 `@ai-sdk/openai-compatible`（无 `aisdk:` 前缀），已有值不动）
 
 ### 多工具全量同步（pi 为基准）
 
@@ -310,6 +317,10 @@ done
 ```bash
 python3 scripts/sync-pi-to-opencode.py
 python3 scripts/sync-pi-to-opencode.py --replace   # 完全替换（删渠道/模型，自动新建）
+python3 scripts/sync-pi-to-kilo.py             # V1 结构；自动检测并迁移 V2 配置
+python3 scripts/sync-pi-to-kilo.py --replace    # 完全替换（删渠道/模型，自动新建）
+python3 scripts/sync-pi-to-kilo.py --dry-run    # 只打印计划与断言，不写文件
+# KILO_CONFIG=<副本路径> python3 scripts/sync-pi-to-kilo.py   # 副本试运行（不碰真实配置）
 python3 scripts/sync-pi-to-dsh.py              # 默认 profile=web；--profile <名> / --dry-run
 python3 scripts/sync-pi-to-omp.py
 python3 scripts/sync-pi-to-omp.py --replace     # 完全替换（删渠道/模型，自动新建）
@@ -339,7 +350,7 @@ python3 scripts/sync-opencode-to-mimocode.py --dry-run
 
 细节与字段差异见 `references/mimocode.md`。覆盖后 mimocode 独有模型字段（如 `cachePromptTTL`）会丢失，需保留时在 opencode 源补。
 
-**上游免费渠道（kilo / openrouter）**：这两个渠道同步到 **zcode / dsh / qoder** 时**不走 pi models 基准**，改由 `scripts/fetch_free.py` 从上游 `GET {baseUrl}/models` 提取**免费模型**，须同时满足：
+**上游免费渠道（kilo / openrouter）**（此处 kilo 指模型提供商渠道，与 kilo CLI 工具无关；同步到 kilo CLI 工具见 `sync-pi-to-kilo.py`）：这两个渠道同步到 **zcode / dsh / qoder** 时**不走 pi models 基准**，改由 `scripts/fetch_free.py` 从上游 `GET {baseUrl}/models` 提取**免费模型**，须同时满足：
 1. **免费**：id 含 `:free`/`-free`/`/free` 标签，或 `pricing.prompt`/`completion` 均为 0（含临时免费）
 2. **最近一年内更新**：`created` 时间戳在一年内；无时间数据的剔除（如 kilo 的 `kilo-auto/free` 聚合入口）
 3. **上下文**：`context_length`（顶层或 `top_provider` 内）若存在则必须 >100K；无 context 数据的保留（如 opencode 的 /models 无此字段）
@@ -347,7 +358,7 @@ python3 scripts/sync-opencode-to-mimocode.py --dry-run
 
 - **opencode 渠道不同步**（SKIP_CHANNELS）：其上游价格数据不正确，无法可靠判定免费
 - 提取结果缓存 `~/.cache/model-channel-sync/free-{渠道}.json`（1 小时）；上游请求失败回退上次缓存，无缓存则回退 pi models 并在报告中注明
-- 同步到 **opencode 工具**（`sync-pi-to-opencode.py`）与 **omp / pi** 时维持 pi 基准不变
+- 同步到 **opencode 工具**（`sync-pi-to-opencode.py`）、**kilo CLI 工具**（`sync-pi-to-kilo.py`）与 **omp / pi** 时维持 pi 基准不变
 - qoder 归属判定豁免：这两个渠道的上游免费模型（含 short id）归对应渠道 provider 所有，不参与跨渠道迁出判定
 
 ### 渠道特定规则
@@ -370,9 +381,39 @@ python3 scripts/sync-opencode-to-mimocode.py --dry-run
 - **模型 id 保持 pi 原样**：不得擅自添加或去掉前缀（渠道自带前缀如 `amd/deepseek-latest-flash` 原样保留）
 - **qoder 默认模型版本族升级**：同族模型存在更高版本时，`model` 字段自动取同族最高版本（族键/版本号提取规则见 `references/qoder.md`）
 
+### 密钥轮换（渠道 API 密钥更新后同步写死明文的平台）
+
+渠道在环境变量中的密钥更新后，**只写密钥引用的平台自动生效，无需处理**：
+
+| 平台 | 密钥形式 | 是否需处理 |
+|------|----------|-----------|
+| pi | `!echo -n "$VAR"` | 否 |
+| omp | 裸 env 名 | 否 |
+| opencode | `{env:VAR}` | 否 |
+| kilo CLI | `{env:VAR}` | 否 |
+| dsh | `apiKeyEnv` | 否 |
+| atomcode | `$VAR` | 否 |
+
+**写死明文的平台必须手动同步**（否则继续用旧密钥导致 401/403）：zcode（`config.access.apiKey`）、qoder / qoder-cn（`providers.{key}.apiKey`）、codebuddy（`models[].apiKey`）、dbx（`ai_configs.config_json.apiKey`）、mimocode（`provider.{key}.options.apiKey`）。
+
+**用技能自带脚本**（幂等、自动备份、断言校验、密钥不回显）：
+
+```bash
+python3 scripts/update-channel-key.py --channel moss --host mosi.cn --dry-run   # 先看计划
+python3 scripts/update-channel-key.py --channel moss --host mosi.cn             # 实际写入
+python3 scripts/update-channel-key.py --channel moss --host mosi.cn --targets qoder,codebuddy
+```
+
+- `--channel`：pi 配置中的渠道名（脚本据此解析 `!echo -n "$VAR"` 的 env 名并取环境变量现值）；`--host`：渠道 baseUrl 的主机片段，用于在目标平台匹配渠道条目
+- 密钥全程在进程内使用，**不出现在命令行参数、不写入日志、不回显**；报告只给长度与 sha256 前 12 位指纹
+- 写前备份 `.bak-YYYYMMDD-HHMMSS`，写后断言「除 apiKey 外结构与备份完全一致」
+- 已是新值则不写文件（幂等）；目标条目是 `${VAR}` 变量引用时按其自身变量名解析为明文
+
+> **注意**：各 `sync-pi-to-*.py` 同步脚本也会更新 apiKey（zcode/qoder/codebuddy/dbx 均支持），但它们是**全量同步**（会一并处理模型条目），只想换密钥时用 `update-channel-key.py` 更精准。`sync-pi-to-codebuddy.py` 有断言「现有明文条目 apiKey 不得改动」，**轮换密钥不能靠它**，必须用 `update-channel-key.py`。
+
 ### 写入后校验
 
-- JSON：`python3 -m json.tool`
+- JSON：`python3 -m json.tool`；kilo CLI 另用 `kilo config check`（须无 `Unrecognized keys` / `Skipped invalid model`）
 - YAML：`python3 -c "import yaml;yaml.safe_load(open(...))"`
 - 各同步脚本自带断言校验：只允许 models 新增、apiKey 更新与 baseURL/kind 空值补充
 
@@ -401,10 +442,11 @@ python3 scripts/sync-opencode-to-mimocode.py --dry-run
   - omp 的 `apiKey` 是 env 变量名裸形式（不带 `$`），与 pi 的 `!echo -n "$VAR"`、opencode 的 `{env:XXX}` 均不同；`baseUrl` 必须是**明文 URL**（omp 不解析 `{env:...}` 占位符，那是 opencode 语法）；pi 中存在但 omp 无对应的渠道**自动创建 provider**（`baseUrl` 明文、`api` 从 pi、`apiKey` 从 pi 的 `!echo -n "$VAR"` 提取 env 变量名裸形式）
   - zcode 的 `api.type: anthropic-messages` 渠道无 `/models` 端点，模型列表从 `personalModelIds` 读取
 - **mimocode 走 opencode 中转，不做 pi 直写映射**；`sync-pi-to-mimocode.py` 必须先跑完 `sync-pi-to-opencode.py` 再覆盖。覆盖是**整块替换 provider**（只增不删规则对 mimocode 不适用）；**密钥必须明文**——`{env:VAR}`/`!echo` 占位符写入前解析为实值（优先级：env 实值 > 目标已有明文 > 空；与 zcode/qoder 同级）。`mimocode.jsonc` 可能含注释/尾逗号，解析须走 JSONC 宽容读取（脚本已内置）。
+- **kilo CLI 用 V1 结构**：顶层 `provider`（非 `providers`）、`plugin`（非 `plugins`）、`npm`（无 `aisdk:` 前缀）、`options`（非 `settings`）、模型 `id`（非 `modelID`）、`variants` 为对象、`tool_call` 为布尔；`$schema` = `https://app.kilo.ai/config.json`。kilo 是 opencode v1.18.x fork，直接写 V2 配置会被 `kilo config check` 报 `Unrecognized keys: plugins, providers`。`sync-pi-to-kilo.py` 检测到 V2 时自动迁移（含 `plugins`→`plugin`）并备份，密钥保留 `{env:VAR}` 占位符（与 mimocode 明文策略相反）；context-only 的 `limit` 被省略（kilo V1 要求 `limit` 同时含 `context`/`output`，否则模型被跳过）。**术语区分**：本技能中"渠道 kilo"是模型提供商，"kilo CLI"是工具平台，二者无关。
 - 环境变量名正则须含数字（`[A-Z0-9_]+`）；长脚本用 heredoc/独立脚本文件传给 python3，**不要用 bash 双引号 `-c "..."`**（会吞掉 `\$`/`\"` 转义导致正则失效）。
 - 同步/写入前先做幂等核对（缺失比对），0 缺失时无写入，避免无意义重写文件；写回前备份、写回后对比备份断言只动了目标字段。
 - 写入明文密钥后报告**绝不回显密钥内容**，只报告长度/变化状态。
 - 写入明文密钥的配置文件（zcode/qoder/codebuddy/dbx/mimocode）切勿提交到版本库。
-- dsh / pi / opencode / omp 只写密钥引用（环境变量名），明文另有存放——dsh 在 `$DSH_HOME/.credentials.yaml`，
+- dsh / pi / opencode / omp / kilo CLI 只写密钥引用（环境变量名），明文另有存放——dsh 在 `$DSH_HOME/.credentials.yaml`，
   该文件含明文密钥，同样切勿提交或外发；patch 与 settings 文件本身不含明文，可正常入库。
 - **dbx 是 SQLite 数据库而非配置文件**：写库前先退出 DBX 应用（避免写锁与运行时覆盖）；写库前自动备份 `dbx.db.bak-YYYYMMDD`；数据目录定位（`DBX_DATA_DIR` 或平台默认路径）见 `references/dbx.md`；`is_default` 一律不改动，默认配置由用户在 DBX 设置中手动指定。

@@ -53,7 +53,7 @@ SKIP_CHANNELS = ('opencode',)
 FREE_CHANNELS = ('openrouter',)
 # 渠道 key → 配置名称（= ai_configs.name，也是 DBX 中显示的配置名）
 CHANNEL_DISPLAY = {
-    'sense': 'Sense', 'amd': 'AMD', 'ds2api': 'DS2API', 'newapi': 'NewAPI',
+    'sense': 'Sense', 'amd': 'AMD', 'amd-cn': 'AMD CN', 'ds2api': 'DS2API', 'newapi': 'NewAPI',
     'agnes': 'Agnes', 'agnes-com': 'Agnes-Com', 'cloudflare-workers-ai': 'Cloudflare Workers AI',
     'atomgit': 'AtomGit', 'kilo': 'Kilo', 'v2ex': 'V2EX', 'colab': 'Colab',
     'openrouter': 'OpenRouter', 'inferx': 'InferX', 'tokenrouter': 'TokenRouter',

@@ -47,12 +47,12 @@ FORCE_NO_MODEL_FILTER = ('openrouter', 'nvidia', 'anyapi', 'cli2api')
 # MiniCPM5-2B → "minicpm" 不命中（剔除）。匹配不区分大小写（全部转小写再比较）。
 SERIES_ALLOW = ('minimax', 'mimo', 'glm', 'qwen', 'deepseek', 'kimi', 'step', 'muse', 'hy')
 # 应用此约束的渠道 key（不区分大小写）
-SERIES_CHANNELS = ('nvidia', 'amd', 'jiutian')
+SERIES_CHANNELS = ('nvidia', 'amd', 'amd-cn', 'jiutian')
 
 # 时间窗约束（默认启用，SKIP_TIME_FILTER=1 可跳过）：/models 返回的 created 早于最近
 # RECENT_MONTHS 个月的模型剔除（"只看近期模型"的要求）。无 created 数据的模型保留——
 # 多数国内网关（amd / jiutian 等）不返回发布时间，不能据此判为过期。
-TIME_FILTER_CHANNELS = ('nvidia', 'amd', 'jiutian')
+TIME_FILTER_CHANNELS = ('nvidia', 'amd', 'amd-cn', 'jiutian')
 RECENT_MONTHS = 9
 
 # classifier（决策模型）例外：pi 模型条目 type 为 classifier 的条目（如 amd 的 d3 / d3-flash /

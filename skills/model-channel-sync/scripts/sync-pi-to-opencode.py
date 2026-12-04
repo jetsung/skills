@@ -156,7 +156,10 @@ if REPLACE:
     keep_keys = [k for k in bak['providers'] if k in providers]
     assert [k for k in providers if k in bak['providers']] == keep_keys, '保留 provider 键序被改动'
 else:
-    assert list(bak['providers'].keys()) == list(providers.keys()), 'provider 键序被改动'
+    # 合并式：允许新建 provider 追加到末尾，但已有 provider 的键序与集合不得变化
+    assert set(bak['providers'].keys()) <= set(providers.keys()), '已有 provider 被删除'
+    assert list(bak['providers'].keys()) == [k for k in providers if k in bak['providers']], \
+        'provider 键序被改动'
 for k in providers:
     if k not in bak['providers']:
         continue  # 新建 provider 不做后备对比断言

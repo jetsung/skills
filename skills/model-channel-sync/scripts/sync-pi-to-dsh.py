@@ -49,7 +49,7 @@ SKIP_CHANNELS = ('opencode',)
 
 # 渠道 key → 渠道显示名（模型 name 前缀用，与 sync-pi-to-qoder.py 保持一致）
 CHANNEL_DISPLAY = {
-    'sense': 'Sense', 'amd': 'AMD', 'ds2api': 'DS2API', 'newapi': 'NewAPI',
+    'sense': 'Sense', 'amd': 'AMD', 'amd-cn': 'AMD CN', 'ds2api': 'DS2API', 'newapi': 'NewAPI',
     'agnes': 'Agnes', 'cloudflare-workers-ai': 'Cloudflare Workers AI',
     'atomgit': 'AtomGit', 'kilo': 'Kilo', 'v2ex': 'V2EX', 'colab': 'Colab',
     'opencode': 'OpenCode', 'openrouter': 'OpenRouter', 'inferx': 'InferX',
@@ -77,10 +77,12 @@ def vendor_disp(pname):
 def display_name(item, disp):
     """模型显示名：渠道显示名 + ' - ' + 模型名（模型名已以渠道名开头则去掉重复前缀）。
     例：newapi 的 "AMD DeepSeek Latest Flash" → "NewAPI - AMD DeepSeek Latest Flash"；
-        amd 的 "AMD DeepSeek V4 Flash" → "AMD - DeepSeek V4 Flash"（去重）"""
+        amd 的 "AMD DeepSeek V4 Flash" → "AMD - DeepSeek V4 Flash"（去重）。
+    pi 的 name 形如 "NewAPI - Kimi Latest"（已含渠道前缀 + 分隔符），剥离前缀后须一并去掉
+    残留的连接符，否则会拼出 "NewAPI - - Kimi Latest" 式双前缀。"""
     mname = item.get('name', item['id'])
     if mname.lower().startswith(disp.lower()):
-        mname = mname[len(disp):].strip()
+        mname = mname[len(disp):].strip(' -–—')
     return f'{disp} - {mname}'
 
 TOP_RE = re.compile(r'^-\s+id:\s*(\S+)\s*$')
@@ -269,7 +271,8 @@ def main():
             out.append(f'跳过 {key}: 文本层未定位（格式异常）')
             continue
         chlo, chhi = block_bounds(lines, ch, phi, e_indent + 6)
-        m_indent, item_indent = e_indent + 8, e_indent + 10
+        # models 段的 key 与其下序列项同缩进（既有格式：models: 与 - id: 均在 e_indent+8）
+        m_indent, item_indent = e_indent + 8, e_indent + 8
         model_lines = []
         for m in todo:
             mid = m['id']
@@ -294,7 +297,10 @@ def main():
             if seg:
                 inserts.append((append_pos(lines, chlo, chhi), seg))
             continue
-        mlo, mhi = block_bounds(lines, ml, chhi, m_indent)
+        # models 段的 key 与其下序列项同缩进（既有格式：models: 与 - id: 均在 e_indent+8），
+        # 故块尾取首个缩进 < m_indent 的行；用 m_indent 会在首个列表项处截断，
+        # 导致新增模型被插到列表开头（顺序错乱 + 断言失败）。
+        mlo, mhi = block_bounds(lines, ml, chhi, m_indent - 1)
         if model_lines:
             inserts.append((append_pos(lines, mlo, mhi), model_lines))
         if field_lines:  # 插在 models 段之前，避免被当成 models 列表内容

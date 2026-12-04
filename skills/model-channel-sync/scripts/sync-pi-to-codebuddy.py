@@ -41,7 +41,7 @@ UPSTREAM_FREE = ('kilo', 'openrouter')
 SKIP_CHANNELS = ('opencode',)
 # 渠道优先级：同模型在多渠道重复出现时，优先级高的渠道胜出（避免 codebuddy 扁平数组中 id 重复）
 PRIORITY = {
-    'sense': 1, 'amd': 2, 'hyper': 3, 'colab': 4, 'inferx': 5,
+    'sense': 1, 'amd': 2, 'amd-cn': 2, 'hyper': 3, 'colab': 4, 'inferx': 5,
     'newapi': 6, 'cloudflare-workers-ai': 7, 'agnes': 8,
     'v2ex': 9, 'poolside': 10, 'anyapi': 11, 'tokenrouter': 12,
     'openrouter': 13, 'kilo': 14,  # 上游免费渠道优先级最低（模型与付费渠道重复）
@@ -128,10 +128,13 @@ added, kept, dropped = 0, 0, 0
 seen = set()
 best = {}  # 规范化 id → 优先级最高的条目（同模型多渠道时去重）
 
-# 预建规范化 id → 现有条目索引（用于 id 规范化匹配：现有条目 qwen38-flash-next 对应 pi qwen3.8-flash-next）
+# 预建 (url, 规范化 id) → 现有条目索引（用于 id 规范化匹配：现有条目 qwen38-flash-next 对应 pi qwen3.8-flash-next）。
+# 必须按 url 绑定渠道——codebuddy 是扁平数组、id 不带渠道前缀，若只按规范化 id 匹配，
+# 会跨渠道劫持别的渠道的手工条目（如 sense 的 deepseek-v4-flash 被 amd-cn 的 DeepSeek-V4-Flash 匹配，
+# 导致其 url/apiKey 被改写到 amd 渠道）。
 by_norm_id = {}
 for m in models:
-    by_norm_id.setdefault(norm(m.get('id', '')), m)
+    by_norm_id.setdefault((m.get('url'), norm(m.get('id', ''))), m)
 
 for pname, pdata in pi['providers'].items():
     if pname in SKIP_CHANNELS:
@@ -177,7 +180,7 @@ for pname, pdata in pi['providers'].items():
         if m.get('maxTokens'):
             entry['maxOutputTokens'] = m['maxTokens']
         # 匹配现有条目（先精确 id，再 url+id，再规范化 id）
-        existing = by_id.get(mid) or by_url_id.get((url, mid)) or by_norm_id.get(norm(mid))
+        existing = by_id.get(mid) or by_url_id.get((url, mid)) or by_norm_id.get((url, norm(mid)))
         if existing:
             # 现有条目（含自定义 id 变体，如 qwen38-flash-next），只同步 pi 权威字段
             old_key = existing.get('apiKey', '')

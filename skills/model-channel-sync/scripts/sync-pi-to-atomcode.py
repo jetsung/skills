@@ -43,7 +43,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pi_cache
 
 AC_PATH = os.environ.get('ATOMCODE_CONFIG') or os.path.expanduser('~/.atomcode/config.toml')
-ALIAS = {'cloudflare-workers-ai': 'Cloudflare', 'amd': 'AMD', 'nvidia': 'NVIDIA'}
+ALIAS = {'cloudflare-workers-ai': 'Cloudflare', 'amd': 'AMD', 'amd-cn': 'AMD CN', 'nvidia': 'NVIDIA'}
 # 不同步的渠道（上游价格数据不正确等）
 SKIP_CHANNELS = ('opencode',)
 DEFAULT_CONTEXT_WINDOW = 128000

@@ -44,7 +44,7 @@ SKIP_CHANNELS = ('opencode',)
 FREE_CHANNELS = ('openrouter',)
 # 渠道 key → 渠道显示名（用于 displayName 前缀，如 newapi → NewAPI）
 CHANNEL_DISPLAY = {
-    'sense': 'Sense', 'amd': 'AMD', 'ds2api': 'DS2API', 'newapi': 'NewAPI',
+    'sense': 'Sense', 'amd': 'AMD', 'amd-cn': 'AMD CN', 'ds2api': 'DS2API', 'newapi': 'NewAPI',
     'agnes': 'Agnes', 'cloudflare-workers-ai': 'Cloudflare Workers AI',
     'atomgit': 'AtomGit', 'kilo': 'Kilo', 'v2ex': 'V2EX', 'colab': 'Colab',
     'opencode': 'OpenCode', 'openrouter': 'OpenRouter', 'inferx': 'InferX',
@@ -94,11 +94,13 @@ def vendor_disp(item, pname):
 def display_name(item, pname):
     """模型显示名：渠道显示名 + ' - ' + 模型名（模型名已以渠道名开头则去掉重复前缀）。
     例：newapi 的 "AMD DeepSeek Latest Flash" → "NewAPI - AMD DeepSeek Latest Flash"；
-        amd 的 "AMD DeepSeek V4 Flash" → "AMD - DeepSeek V4 Flash"（去重）"""
+        amd 的 "AMD DeepSeek V4 Flash" → "AMD - DeepSeek V4 Flash"（去重）。
+    pi 的 name 形如 "NewAPI - Kimi Latest"（已含渠道前缀 + 分隔符），剥离前缀后须一并去掉
+    残留的连接符，否则会拼出 "NewAPI - - Kimi Latest" 式双前缀。"""
     disp = vendor_disp(item, pname)
     mname = item.get('name', item['id'])
     if mname.lower().startswith(disp.lower()):
-        mname = mname[len(disp):].strip()
+        mname = mname[len(disp):].strip(' -–—')
     return f'{disp} - {mname}'
 
 
