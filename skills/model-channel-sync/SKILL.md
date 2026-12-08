@@ -92,7 +92,7 @@ metadata:
 
 > 默认查询/提取只需渠道+筛选方式，写入配置时才确认目标工具。
 > qoder 是同一软件的国外版（`~/.qoder`）与国内版（`~/.qoder-cn`），结构相同；**按目录存在情况同步，都存在则都同步**。
-> 注意：dsh 的渠道配置不来自 pi 的 `models.json`，读取 baseUrl/apiKey 应以 `~/.dsh/profiles/<profile>/cordis.patch.yml` 为准（CLI 启动默认 profile 为 `web`；Electron 桌面版为 `desktop`，该 profile 由桌面应用专管）；zcode 同理。
+> 注意：dsh 的渠道配置不来自 pi 的 `models.json`，读取 baseUrl/apiKey 应以 `~/.dsh/profiles/<profile>/cordis.patch.yml` 为准（CLI 启动默认 profile 为 `web`；Electron 桌面版为 `desktop`，该 profile 由桌面应用专管）。**`~/.dsh/profiles/` 下 web 与 desktop 文件夹并存时，两个 profile 各同步一份**（`--profile web` 与 `--profile desktop` 各跑一次），只同步其中一个会漏掉另一端的模型；zcode 同理。
 > atomcode 的配置是 **TOML**（`~/.atomcode/config.toml`），采用「账号 + 模型剖面」新式结构；密钥只写 `$VAR` 形式引用（不落明文），改动后需 `/reload` 或重启才生效；详见 `references/atomcode.md`。
 > kilo CLI 是 opencode v1.18.x fork，配置必须用 V1 结构（`provider`/`npm`/`options`/`id`），opencode V2 的 `providers`/`plugins`/`package`/`settings`/`modelID` 会被 `kilo config check` 判为 `Unrecognized keys`；`sync-pi-to-kilo.py` 检测到 V2 时自动迁移。此处的"kilo CLI"与渠道列表中的"kilo"（模型提供商）无关。
 
@@ -322,6 +322,7 @@ python3 scripts/sync-pi-to-kilo.py --replace    # 完全替换（删渠道/模�
 python3 scripts/sync-pi-to-kilo.py --dry-run    # 只打印计划与断言，不写文件
 # KILO_CONFIG=<副本路径> python3 scripts/sync-pi-to-kilo.py   # 副本试运行（不碰真实配置）
 python3 scripts/sync-pi-to-dsh.py              # 默认 profile=web；--profile <名> / --dry-run
+python3 scripts/sync-pi-to-dsh.py --profile desktop   # Electron 桌面版 profile；web/desktop 并存时各跑一次
 python3 scripts/sync-pi-to-omp.py
 python3 scripts/sync-pi-to-omp.py --replace     # 完全替换（删渠道/模型，自动新建）
 python3 scripts/sync-pi-to-zcode.py
@@ -435,7 +436,9 @@ python3 scripts/update-channel-key.py --channel moss --host mosi.cn --targets qo
   - dsh 的 profile：CLI 恒需指定 profile（`dsh web` 即 `--profile web`）；**Electron 桌面版**
     专属 profile 为 `desktop`（由桌面应用专管，dsh CLI 拒绝 boot 它，但 patch 文件可直接读写）；
     同步时目标文件不存在报"找不到配置"时，先确认该机器用的是 Web/TUI 启动还是桌面版，按
-    `ls ~/.dsh/profiles/` 选对 `--profile`
+    `ls ~/.dsh/profiles/` 选对 `--profile`。**web 与 desktop 文件夹并存时两个 profile 各同步一份**
+    （`--profile web` 与 `--profile desktop` 各跑一次）；同步前目标文件若 YAML 解析报错，先检查
+    是否存在模型条目缩进错位（历史文本级追加可能少 2 格，条目掉出 `models:` 列表层级），修复后再同步
   - **dsh 不写明文密钥**：provider 凭据字段是 `apiKeyEnv`（环境变量名），明文存 `$DSH_HOME/.credentials.yaml`（0600），patch 里**不应出现** `apiKey:` 明文；密钥缺失报 `MISSING_CREDENTIAL` 时走「模型页重存密钥」或「导出环境变量」，不要把明文写进 patch。同步脚本只动 `models`，不读不写任何密钥值
   - zcode 的 `access.apiKey`/qoder 的顶层 `apiKey` 均为**明文实值**，不支持任何 env 引用形式；zcode 渠道条目与模型条目字段集合**固定**，不可添加额外字段
   - qoder 的 id 字段名为 `model`（非 pi/dsh 的 `id`），`baseUrl` 顶层小写 l；渠道 key 为 `qoder-custom-{UUID}`，每渠道独立 provider + 独立密钥 + 独立模型
