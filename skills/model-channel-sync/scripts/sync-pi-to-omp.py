@@ -56,7 +56,7 @@ out = []
 srclim_by_key = {}  # provider key → {模型 id: {contextWindow?, maxTokens?}}（限制同步的断言放行依据）
 sense_by_key = {}   # provider key → bool（是否 Sense 渠道）
 if REPLACE:
-    pi_keys = {norm(k) for k in pi['providers']}
+    pi_keys = {norm(k) for k in pi['providers']} | pi_cache.unavailable_keys(pi)
     removed_ch = []
     # ① 删除 omp 中 pi 没有的渠道（magpie 保留）
     for k in list(providers):

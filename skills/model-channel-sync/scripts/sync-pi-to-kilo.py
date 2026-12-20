@@ -288,7 +288,7 @@ def main():
     srclim_by_key = {}
 
     if args.replace:
-        pi_keys = {norm(k) for k in pi['providers']}
+        pi_keys = {norm(k) for k in pi['providers']} | pi_cache.unavailable_keys(pi)
         removed_ch = []
         for k in list(provider):
             if norm(k) not in pi_keys and k not in KEEP_CHANNELS:

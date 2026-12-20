@@ -41,8 +41,8 @@ UPSTREAM_FREE = ('kilo', 'openrouter')
 SKIP_CHANNELS = ('opencode',)
 # 渠道优先级：同模型在多渠道重复出现时，优先级高的渠道胜出（避免 codebuddy 扁平数组中 id 重复）
 PRIORITY = {
-    'sense': 1, 'amd': 2, 'amd-cn': 2, 'hyper': 3, 'colab': 4, 'inferx': 5,
-    'newapi': 6, 'cloudflare-workers-ai': 7, 'agnes': 8,
+    'sense': 1, 'amd': 2, 'hyper': 3, 'colab': 4, 'inferx': 5,
+    'newapi': 6, 'cloudflare-workers-ai': 7,
     'v2ex': 9, 'poolside': 10, 'anyapi': 11, 'tokenrouter': 12,
     'openrouter': 13, 'kilo': 14,  # 上游免费渠道优先级最低（模型与付费渠道重复）
 }

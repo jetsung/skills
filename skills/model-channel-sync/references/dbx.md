@@ -19,7 +19,7 @@ CREATE TABLE ai_configs (
     id          TEXT PRIMARY KEY,            -- UUID v4
     name        TEXT NOT NULL UNIQUE,        -- 配置名称
     model       TEXT NOT NULL DEFAULT '',    -- 当前选中模型（冗余列，与 config_json.model 双写一致）
-    models      TEXT NOT NULL DEFAULT '[]',  -- 已保存模型列表（JSON 数组字符串，与 config_json.models 双写一致，数组元素为 {id, name} 对象）
+    models      TEXT NOT NULL DEFAULT '[]',  -- 固定写空数组 '[]'（2026-12-19 起与用户新建配置格式对齐，pi 模型清单不落入该字段）
     config_json TEXT NOT NULL,               -- 完整配置（JSON 字符串，真正 schema 在这里）
     is_default  INTEGER NOT NULL DEFAULT 0   -- 默认配置标记，全局最多 1 个（部分唯一索引）
 );
@@ -27,7 +27,7 @@ CREATE UNIQUE INDEX idx_ai_configs_default ON ai_configs(is_default) WHERE is_de
 ```
 
 > **双写约束（重要）**：DBX 同时使用顶层列 `model`/`models` 与 `config_json.model`/`config_json.models`。新版 DBX 在 UI 读取时以 `config_json` 为主，但列表/搜索可能读顶层列，**写入时必须双写保持一致**：`model` 列 = `config_json.model`，`models` 列 = `JSON.stringify(config_json.models)`。只写一处会导致模型列表在 DBX 界面显示为空。
-> **models 格式（重要）**：新版 DBX 的 `models` 元素为**对象** `{id, name}`（如 `{"id":"deepseek-flash","name":"Sense DeepSeek Flash"}`），旧版 `["string1","string2"]` 字符串数组已不再兼容，迁移时会报 `invalid type: string "...", expected struct AiModelListItem` 并阻塞启动；`name` 缺失会报 `missing field 'name'`。同步脚本已兼容旧格式读取，但写入一律为对象数组。
+> **models 格式（2026-12-19 定稿）**：同步脚本**固定写空数组 `[]`**（顶层 `models` 列与 `config_json.models` 双写一致）。历史格式 `["string"]` 字符串数组、`{id, name}` / `{name}` 对象数组均不再写入；同步时遇非空 models 一律置空为 `[]`。pi 的模型清单以 `model` 列（当前选中模型）体现，DBX 侧需要模型列表时由用户在界面手动添加。
 
 ## config_json 字段说明
 
@@ -40,7 +40,7 @@ CREATE UNIQUE INDEX idx_ai_configs_default ON ai_configs(is_default) WHERE is_de
 | `authMethod` | string | `"bearer"` | 认证方式 |
 | `endpoint` | string | `https://token.sensenova.cn/v1` | API 端点 |
 | `model` | string | `"sensenova-6.8-flash-lite"` | 当前模型（与顶层 `model` 列**双写一致**） |
-| `models` | array | `[{"id":"deepseek-flash","name":"Sense DeepSeek Flash"}]` | 手动保存的模型列表（**对象数组** `{id, name}`，与顶层 `models` 列**双写一致**，JSON 数组字符串；旧 `string[]` 已废弃） |
+| `models` | array | `[]` | 同步脚本固定写**空数组**（2026-12-19 起；历史 `{id, name}` / `{name}` / `string[]` 格式同步时置空）；与顶层 `models` 列**双写一致** |
 | `apiStyle` | string | `"completions"` | API 风格：completions / responses / anthropic-messages |
 | `customHeaders` | object | `{}` | 自定义 HTTP 请求头（值敏感） |
 | `proxyEnabled` / `proxyUrl` | bool / string | `false` / `""` | 代理设置 |
@@ -57,11 +57,11 @@ CREATE UNIQUE INDEX idx_ai_configs_default ON ai_configs(is_default) WHERE is_de
 
 - **渠道匹配**：已有配置按 `config_json.endpoint`（baseUrl 去尾斜杠）优先匹配，其次 `name`（渠道显示名）；无匹配则新建（`id=uuid4`，`name=渠道显示名`）
 - **模型筛选**：openrouter 渠道只补免费模型（id 含 `:free`/`-free`/`/free`），其它渠道全量同步；kilo/openrouter 从上游 API 提取免费模型（`fetch_free.py`）；opencode 不同步
-- **模型 id**：保持 pi 原样，不擅自添加/去前缀；`name` 取 pi 的 `model.name`（缺失则回退 `id`）
+- **模型清单**：pi 的模型列表**不写入** `ai_configs.models`（固定 `[]`）；仅同步渠道连接信息与当前选中 `model`
 - **model 选取**：同族最高版本（族键 = 最后一段的开头连续字母，版本号 = 首个数字串，与其它 sync 脚本一致；`best` 取 pi 原序首族，避免排序错族）
-- **models 列表**：合并式（只增不删），已有条目不动；**对象数组** `{id, name}`，写入时**双写**顶层 `models` 列与 `config_json.models`；兼容旧 `string[]` 读取并自动迁移为对象数组
-- **字段映射**：pi `api` → `apiStyle`（openai-completions→completions、openai-responses→responses、anthropic-messages→anthropic-messages）；`api` → `provider`（openai-*→openai-compatible、anthropic-messages→anthropic-compatible）；`baseUrl` → `endpoint`（去尾斜杠）；`apiKey` env 占位符解析为**明文实值**写入
-- **provider 迁移**：已有记录 `provider=custom` 自动迁移为 `openai-compatible`/`anthropic-compatible`
+- **models 列表**：固定 `[]`（顶层列与 `config_json.models` 双写）；同步时发现非空一律置空并记录变更
+- **字段映射**：pi `api` → `apiStyle`（openai-completions→completions、openai-responses→responses、anthropic-messages→anthropic-messages）；`provider` **固定写 `custom`**（2026-12-19 起，不按 pi `api` 映射，与用户手动新建格式一致）；`baseUrl` → `endpoint`（去尾斜杠）；`apiKey` env 占位符解析为**明文实值**写入
+- **provider 统一**：已有记录 `provider` 为其它值（`openai-compatible`/`anthropic-compatible` 等）同步时一律纠正为 `custom`
 - **只动这些字段**：`model` / `apiKey` / `endpoint` / `apiStyle` / `provider` / `models` / `name`（新建时初始化完整结构）；已有记录的 `customHeaders`、代理、推理强度、CLI 路径等字段**不更新**
 - **is_default 不改动**；新建记录写 0，默认配置由用户在 DBX 设置中手动指定
 - **写库前备份** `dbx.db.bak-YYYYMMDD`，写库后断言校验（行数只增不减、已有行 `id`/`is_default` 不变）
@@ -72,5 +72,5 @@ CREATE UNIQUE INDEX idx_ai_configs_default ON ai_configs(is_default) WHERE is_de
 - 写库前先退出 DBX 应用（避免 SQLite 写锁与运行时覆盖）；只读查看可直接 `sqlite3 dbx.db`
 - 直接打开数据库查看：`sqlite3 <数据目录>/dbx.db "SELECT name, model, is_default FROM ai_configs"`
 - 双写校验：`python3 -c "import sqlite3,json;con=sqlite3.connect('dbx.db');[print(r[0], r[1]==json.loads(r[3])['model'], json.loads(r[2])==json.loads(r[3])['models']) for r in con.execute('SELECT name,model,models,config_json FROM ai_configs')]"`
-- 排查启动阻塞：`tail -f ~/.local/share/com.dbx.app/database-backups/worker.log | grep -E "invalid ai_configs|missing field"` — `string "..." expected struct AiModelListItem` 表示 `models` 仍为字符串数组，`missing field 'name'` 表示对象缺 `name`
+- 排查启动阻塞：`tail -f ~/.local/share/com.dbx.app/database-backups/worker.log | grep -E "invalid ai_configs|missing field"` — `string "..." expected struct AiModelListItem` 表示 `models` 仍为字符串数组，`missing field 'name'` 表示对象缺 `name`（固定写 `[]` 后不会出现）
 - dbx.db 是敏感文件（含明文 apiKey），切勿提交到版本库或外发

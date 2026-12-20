@@ -44,8 +44,8 @@ SKIP_CHANNELS = ('opencode',)
 FREE_CHANNELS = ('openrouter',)
 # 渠道 key → 渠道显示名（用于 displayName 前缀，如 newapi → NewAPI）
 CHANNEL_DISPLAY = {
-    'sense': 'Sense', 'amd': 'AMD', 'amd-cn': 'AMD CN', 'ds2api': 'DS2API', 'newapi': 'NewAPI',
-    'agnes': 'Agnes', 'cloudflare-workers-ai': 'Cloudflare Workers AI',
+    'sense': 'Sense', 'amd': 'AMD', 'ds2api': 'DS2API', 'newapi': 'NewAPI',
+    'cloudflare-workers-ai': 'Cloudflare Workers AI',
     'atomgit': 'AtomGit', 'kilo': 'Kilo', 'v2ex': 'V2EX', 'colab': 'Colab',
     'opencode': 'OpenCode', 'openrouter': 'OpenRouter', 'inferx': 'InferX',
     'tokenrouter': 'TokenRouter',

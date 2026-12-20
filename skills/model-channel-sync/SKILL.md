@@ -10,7 +10,7 @@ description: >-
   支持配置文件中所有 OpenAI 兼容渠道（openrouter、kilo、opencode、newapi、nvidia、atomgit 等）。
 compatibility: Requires curl, python3 (with PyYAML), and network access to provider APIs.
 metadata:
-  version: "1.12.0"
+  version: "1.12.1"
 ---
 
 # 模型渠道配置管理（免费提取与多工具同步）
@@ -300,7 +300,7 @@ done
 | zcode | `references/zcode.md` | 规则式（`personalModelIds`/`modelOrder` + `providerModelRules`） | **写死明文实值**（不支持 env 引用） |
 | qoder | `references/qoder.md` | `providers.{qoder-custom-{UUID}}.models` 数组（id 字段名为 `model`） | **写死明文实值**（渠道顶层） |
 | codebuddy | `references/codebuddy.md` | 扁平 models 数组（无渠道层级，每模型独立条目）；**仅支持 OpenAI Chat Completions**，`url` 必须是完整路径（`/chat/completions` 结尾） | **写死明文实值**（现有 `${VAR}` 条目一并转换；IDE 侧只认明文） |
-| dbx | `references/dbx.md` | 每渠道一条 `ai_configs` 记录（name=渠道显示名；模型列表在 `config_json.models` 字符串数组） | **写死明文实值**（写入 `config_json.apiKey`） |
+| dbx | `references/dbx.md` | 每渠道一条 `ai_configs` 记录（name=渠道显示名；`config_json.models` 与顶层 `models` 列**固定写 `[]`**，pi 模型清单不写入，仅同步连接信息与选中 `model`） | **写死明文实值**（写入 `config_json.apiKey`） |
 | atomcode | `references/atomcode.md` | TOML 新式结构：`[provider_accounts.<账号id>]`（provider/base_url）+ `[models."<账号id>/<模型id>"]`（account/model/display_name/context_window/supports_vision）；文本级追加（环境无 TOML 写入库），原文件逐字保留 | 只写 `$VAR` 形式引用（从 pi 的 `!echo -n "$VAR"` 提取变量名），**不落明文密钥** |
 
 **共同规则：**

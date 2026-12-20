@@ -49,8 +49,8 @@ SKIP_CHANNELS = ('opencode',)
 
 # 渠道 key → 渠道显示名（模型 name 前缀用，与 sync-pi-to-qoder.py 保持一致）
 CHANNEL_DISPLAY = {
-    'sense': 'Sense', 'amd': 'AMD', 'amd-cn': 'AMD CN', 'ds2api': 'DS2API', 'newapi': 'NewAPI',
-    'agnes': 'Agnes', 'cloudflare-workers-ai': 'Cloudflare Workers AI',
+    'sense': 'Sense', 'amd': 'AMD', 'ds2api': 'DS2API', 'newapi': 'NewAPI',
+    'cloudflare-workers-ai': 'Cloudflare Workers AI',
     'atomgit': 'AtomGit', 'kilo': 'Kilo', 'v2ex': 'V2EX', 'colab': 'Colab',
     'opencode': 'OpenCode', 'openrouter': 'OpenRouter', 'inferx': 'InferX',
     'tokenrouter': 'TokenRouter',
@@ -159,6 +159,28 @@ def append_pos(lines, lo, hi):
     while j > lo and not lines[j - 1].strip():
         j -= 1
     return j
+
+
+def models_block(lines, ml, hi, m_indent):
+    """定位 models: 下方 YAML 序列项的范围与缩进，返回 (start, end, item_indent)。
+    兼容两种合法缩进：序列项与 models: 对齐（web profile）或再缩进 2 格（desktop profile）。"""
+    i = ml + 1
+    while i < hi and not lines[i].strip():
+        i += 1
+    if i < hi and lines[i].lstrip().startswith('-') and _indent(lines[i]) >= m_indent:
+        item_indent = _indent(lines[i])
+        end = hi
+        for j in range(i + 1, hi):
+            line = lines[j]
+            if not line.strip():
+                continue
+            ind = _indent(line)
+            if ind < item_indent or (ind == item_indent and not line.lstrip().startswith('-')):
+                end = j
+                break
+        return i, end, item_indent
+    # 空列表（或下一行已属于其它字段）：默认缩进比 models: 多 2 格
+    return ml + 1, i, m_indent + 2
 
 
 def fmt_id(mid):
@@ -271,8 +293,12 @@ def main():
             out.append(f'跳过 {key}: 文本层未定位（格式异常）')
             continue
         chlo, chhi = block_bounds(lines, ch, phi, e_indent + 6)
-        # models 段的 key 与其下序列项同缩进（既有格式：models: 与 - id: 均在 e_indent+8）
-        m_indent, item_indent = e_indent + 8, e_indent + 8
+        m_indent = e_indent + 8
+        ml = find_key_line(lines, chlo, chhi, m_indent, 'models')
+        if ml is not None:
+            mlo, mhi, item_indent = models_block(lines, ml, chhi, m_indent)
+        else:
+            item_indent = m_indent + 2
         model_lines = []
         for m in todo:
             mid = m['id']
@@ -291,16 +317,11 @@ def main():
             if 'image' in (m.get('input') or []):
                 model_lines.append(' ' * (item_indent + 2) + 'input: [text, image]')
         field_lines = [' ' * m_indent + f'{k}: {v}' for k, v in fills]
-        ml = find_key_line(lines, chlo, chhi, m_indent, 'models')
         if ml is None:  # 渠道无 models 段：字段行 + models 头 + 模型行，一起追加到渠道段末尾
             seg = field_lines + [' ' * m_indent + 'models:'] + model_lines
             if seg:
                 inserts.append((append_pos(lines, chlo, chhi), seg))
             continue
-        # models 段的 key 与其下序列项同缩进（既有格式：models: 与 - id: 均在 e_indent+8），
-        # 故块尾取首个缩进 < m_indent 的行；用 m_indent 会在首个列表项处截断，
-        # 导致新增模型被插到列表开头（顺序错乱 + 断言失败）。
-        mlo, mhi = block_bounds(lines, ml, chhi, m_indent - 1)
         if model_lines:
             inserts.append((append_pos(lines, mlo, mhi), model_lines))
         if field_lines:  # 插在 models 段之前，避免被当成 models 列表内容

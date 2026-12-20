@@ -26,7 +26,7 @@
       'models_created': {渠道: {模型 id: created}}      # /models 提供的发布时间（可能为空）
     }
 """
-import calendar, datetime, json, os, sys, time
+import calendar, datetime, json, os, re, sys, time
 
 sys.dont_write_bytecode = True  # 本模块被导入，不生成 __pycache__
 
@@ -229,6 +229,13 @@ def no_auto_add(pname):
         return False
     allow = (os.environ.get('ALLOW_NO_AUTO_ADD') or '').lower().split(',')
     return pname.lower() not in [a.strip() for a in allow if a.strip()]
+
+
+def unavailable_keys(pi):
+    """缓存检查未通过（unavailable）的 pi 渠道名的规范化集合。
+    完全替换模式（--replace）删除目标渠道时须跳过这些渠道：渠道只是本机检查失败
+    （如环境变量未设置导致 401），并非 pi 基准中不存在；保留存量配置不删不改。"""
+    return {re.sub(r'[^a-z0-9]', '', k.lower()) for k in (pi.get('unavailable') or {})}
 
 
 def _extract():

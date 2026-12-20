@@ -53,11 +53,11 @@ SKIP_CHANNELS = ('opencode',)
 FREE_CHANNELS = ('openrouter',)
 # 渠道 key → 配置名称（= ai_configs.name，也是 DBX 中显示的配置名）
 CHANNEL_DISPLAY = {
-    'sense': 'Sense', 'amd': 'AMD', 'amd-cn': 'AMD CN', 'ds2api': 'DS2API', 'newapi': 'NewAPI',
-    'agnes': 'Agnes', 'agnes-com': 'Agnes-Com', 'cloudflare-workers-ai': 'Cloudflare Workers AI',
+    'sense': 'Sense', 'amd': 'AMD', 'ds2api': 'DS2API', 'newapi': 'NewAPI',
+    'agnes-com': 'Agnes-Com', 'cloudflare-workers-ai': 'Cloudflare Workers AI',
     'atomgit': 'AtomGit', 'kilo': 'Kilo', 'v2ex': 'V2EX', 'colab': 'Colab',
     'openrouter': 'OpenRouter', 'inferx': 'InferX', 'tokenrouter': 'TokenRouter',
-    'nvidia': 'Nvidia', 'sense-ai': 'Sense-AI', 'poolside': 'Poolside',
+    'nvidia': 'Nvidia', 'poolside': 'Poolside',
     'hyper': 'Hyper', 'jiutian': 'Jiutian', 'craft': 'Craft', 'cli2api': 'Cli2api',
 }
 # pi `api` → DBX `apiStyle`
@@ -66,12 +66,8 @@ API_STYLE = {
     'openai-responses': 'responses',
     'anthropic-messages': 'anthropic-messages',
 }
-# pi `api` → DBX `provider`（新版 DBX 默认为 openai-compatible）
-PROVIDER_MAP = {
-    'openai-completions': 'openai-compatible',
-    'openai-responses': 'openai-compatible',
-    'anthropic-messages': 'anthropic-compatible',
-}
+# 2026-12-19 起 provider 统一写 'custom'（与用户新建配置格式对齐），不再按 pi api 映射
+PROVIDER_MAP = {}
 # 新建记录时 config_json 的固定/兜底字段（与 DBX 现有条目结构一致，见 references/dbx.md）
 CLI_KEYS = ('codex', 'claudeCode', 'piAgent', 'opencode', 'cursor', 'grok',
             'codebuddy', 'qoder')
@@ -110,22 +106,22 @@ def env_val_of(pdata):
 
 
 def provider_of(api):
-    """pi api → DBX provider；未知回退 openai-compatible（与新版 DBX 新建一致）"""
-    return PROVIDER_MAP.get(api or '', 'openai-compatible')
+    """DBX provider 统一写 'custom'（2026-12-19 起，不按 pi api 映射）"""
+    return 'custom'
 
 
 def free_only(mid):
     return ':free' in mid or '-free' in mid or '/free' in mid
 
 def to_model_objs(pdata, ids):
-    """id 列表 → [{id, name}] 对象数组（DBX 迁移后新格式，name 必填）；name 优先取 pi 的 model.name，缺失则用 id"""
-    id2name = {m['id']: m.get('name', m['id']) for m in pdata.get('models', [])}
-    return [{"id": i, "name": id2name.get(i, i)} for i in ids]
+    """一律返回 []：DBX 的 ai_configs.models 固定写空数组（2026-12-19 与用户对齐的格式）。
+    pi 的模型清单不落入该字段；选中模型仍写 model 列。"""
+    return []
 
 
 def to_model_objs_from_items(items):
-    """items [{id,name}] → [{id, name}] 对象数组"""
-    return [{"id": m['id'], "name": m.get('name', m['id'])} for m in items]
+    """一律返回 []：同 to_model_objs，DBX models 固定空数组"""
+    return []
 
 
 def ids_from_models(models):
@@ -259,36 +255,15 @@ def sync(db_path, pi):
             if cfg.get('apiStyle') != style:
                 cfg['apiStyle'] = style
                 changed.append('apiStyle')
-            # provider 迁移：custom → openai-compatible / anthropic-compatible
+            # 2026-12-19 起 provider 统一为 'custom'；已有记录的其它值一并纠正
             expected_prov = provider_of(pdata.get('api', ''))
             if cfg.get('provider') != expected_prov:
-                # 旧 custom 迁移，或跨风格纠正
                 cfg['provider'] = expected_prov
                 changed.append(f'provider→{expected_prov}')
-            # 需同时处理：string[]、缺 id、缺 name 三种旧态；DBX 迁移可能把 config_json.models 改为 {name} only，需强制按顶层+pi 重建
-            have = ids_from_models(cfg.get('models'))
-            cj_has_id = cfg.get('models') and isinstance(cfg['models'][0], dict) and 'id' in cfg['models'][0]
-            cj_needs_id_fix = cfg.get('models') and not cj_has_id
-            if cj_needs_id_fix:
-                # DBX 迁移把 cj.models 改为 name-only，需用顶层 correct 数据 + pi 指引重建
-                merged_ids = sorted(set(sorted_ids) | ids_from_models(json.loads(old_models_col) if old_models_col else []))
-                cfg['models'] = to_model_objs(pdata, merged_ids)
-                changed.append('config_json.models 缺 id，强制重建 {id,name}[]')
-            elif (added := [m for m in sorted_ids if m not in have]):
-                merged_ids = sorted(have | set(sorted_ids))
-                cfg['models'] = to_model_objs(pdata, merged_ids)
-                changed.append(f'新增模型 {len(added)} 个 {added}')
-            elif cfg.get('models') and isinstance(cfg['models'][0], str):
-                cfg['models'] = to_model_objs(pdata, sorted(ids_from_models(cfg['models'])))
-                changed.append('models 格式迁移: string[] → {id,name}[]')
-            # 已是对象数组但缺 name 字段的修复
-            elif cfg.get('models') and isinstance(cfg['models'][0], dict) and any('name' not in m for m in cfg['models']):
-                id2name = {m['id']: m.get('name', m['id']) for m in pdata.get('models', [])}
-                for m in cfg['models']:
-                    if 'name' not in m:
-                        m['name'] = id2name.get(m['id'], m['id'])
-                cfg['models'] = sorted(cfg['models'], key=lambda x: x['id'])
-                changed.append('models 补 name 字段')
+            # 2026-12-19 起 ai_configs.models 固定写 []（与用户新建配置格式对齐），pi 模型清单不再写入该字段
+            if cfg.get('models') != []:
+                cfg['models'] = []
+                changed.append('models 置空 []（固定格式）')
             # 若 config_json.models 已变更，下方统一写回顶层列
             if cfg.get('model') != best and (not cfg.get('model') or best in raw_ids):
                 out.append(f'{pname}: model {cfg.get("model") or "(空)"} → {best}（{fam_key(best)} 族最高版本）'

@@ -103,7 +103,7 @@ rules = cfg['providerConfigRules']['providerRules']
 model_rules = cfg['modelConfigRules']['providerModelRules']
 
 out = []
-used_ids = set(cfg['providerOrder'])
+used_ids = set(cfg.get('providerOrder') or [])
 for r in rules:
     used_ids.add(r['providerId'])
 
@@ -161,7 +161,14 @@ for pname, pdata in pi['providers'].items():
         api_type = API_MAP.get(pdata.get('api', ''), 'openai-chat-completions')
         rule = make_provider_rule(pid, pname, base_url, api_type, model_ids)
         rules.append(rule)
-        cfg['providerOrder'].append(pid)
+        existing_rules = {(mr.get('modelId'), mr.get('providerId')) for mr in model_rules}
+        for mid in model_ids:
+            if (mid, pid) not in existing_rules:
+                model_rules.append(make_model_rule(mid, pid))
+        if isinstance(cfg.get('providerOrder'), list):
+            cfg['providerOrder'].append(pid)
+        else:
+            cfg['providerOrder'] = [pid]
         out.append(f'{pname}: 新建渠道 {pid}（{api_type}, 模型 {len(model_ids)} 个）')
     else:
         pid = rule['providerId']
@@ -171,7 +178,10 @@ for pname, pdata in pi['providers'].items():
         for mid in added:
             rule['config']['personalModelIds'].append(mid)
             rule['config']['modelOrder'].append(mid)
-            model_rules.append(make_model_rule(mid, pid))
+        existing_rules = {(mr.get('modelId'), mr.get('providerId')) for mr in model_rules}
+        for mid in model_ids:
+            if (mid, pid) not in existing_rules:
+                model_rules.append(make_model_rule(mid, pid))
         out.append(f'{pname}: 新增模型 {len(added)} 个 {added if added else ""}')
 
     # apiKey：env 解析（正则含数字）→ 明文写入
@@ -211,7 +221,7 @@ for k, mid_r in c_map.items():
     assert set(mid_r.keys()) == {'modelId', 'config', 'providerId'}, '模型条目字段不符'
     assert set(mid_r['config'].keys()) == {'enabled'} and mid_r['config']['enabled'] is True, \
         f'{mid_r["modelId"]}: 模型 config 含额外字段'
-assert set(bcfg['providerOrder']) <= set(ccfg['providerOrder']), 'providerOrder 有删除'
+assert set(bcfg.get('providerOrder') or []) <= set(ccfg.get('providerOrder') or []), 'providerOrder 有删除'
 assert set(b_map.keys()) <= set(c_map.keys()), 'providerModelRules 有删除'
 for k, v in b_map.items():
     assert c_map.get(k) == v, f'{k}: 现有模型条目被改动'

@@ -54,7 +54,7 @@ providers = oc['providers']
 out = []
 srclim_by_key = {}  # provider key → {模型 id: {context?, output?}}（限制同步的断言放行依据）
 if REPLACE:
-    pi_keys = {norm(k) for k in pi['providers']}
+    pi_keys = {norm(k) for k in pi['providers']} | pi_cache.unavailable_keys(pi)
     removed_ch = []
     for k in list(providers):
         if norm(k) not in pi_keys and k not in KEEP_CHANNELS:
