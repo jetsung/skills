@@ -3,7 +3,7 @@ name: navi
 description: 创建和管理 navi 交互式 cheatsheet（.cheat/.cheat.md）。当用户要求创建、修改、验证、分享 cheatsheet，或为某个 CLI/工具生成可交互命令模板（带变量 <var>、动态候选 $ var:、依赖 @ 扩展、多行 snippet）时使用本 skill。支持语法校验、路径定位、依赖继承与 fzf 选项定制。
 compatibility: Requires navi binary for validation/preview; fzf or skim for interactive use. Pure file authoring needs only filesystem access.
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   upstream: https://github.com/denisidoro/navi
   docs: https://github.com/denisidoro/navi/tree/master/docs
 ---
@@ -28,7 +28,7 @@ metadata:
 ## 创建前的决策
 
 1. **确定使用场景**：用户是为单个工具（如 `git`/`docker`/`kubectl`）还是跨工具主题（如 `devops`/`deploy`）创建 cheats
-2. **确定输出位置**：见 [文件与路径](#文件与路径)；优先使用 `skills/navi/assets/templates/` 的模板作为起点
+2. **确定输出位置**：见 [文件与路径](#文件与路径)；优先使用 `assets/templates/` 的模板作为起点（相对本 SKILL 目录）
 3. **确定变量来源**：哪些变量可枚举（`git branch`/`docker ps` 等），哪些需手输；是否需要列提取、分隔符、预览
 4. **确定是否复用**：多个 cheat 共享变量时，用 `@ tag` 继承而非复制（详见 `references/syntax.md#extending-cheats`）
 
@@ -54,11 +54,11 @@ $ branch: git branch | awk '{print $NF}'
 
 ```sh
 # 1. 从模板复制
-cp skills/navi/assets/templates/basic.cheat /tmp/my.cheat
+cp assets/templates/basic.cheat /tmp/my.cheat
 
 # 2. 编辑内容（tags、描述、命令、变量）
 # 3. 校验
-skills/navi/scripts/validate.py /tmp/my.cheat
+scripts/validate.py /tmp/my.cheat
 
 # 4. 放到 navi 路径测试
 mkdir -p "$(navi info default-cheats-path 2>/dev/null || echo ~/.local/share/navi/cheats)"
@@ -202,11 +202,11 @@ $ branch: git branch | awk '{print $NF}'
 
 ```sh
 # 语法校验（无需 navi 二进制）
-python3 skills/navi/scripts/validate.py path/to/foo.cheat
-python3 skills/navi/scripts/validate.py path/to/foo.cheat --strict
+python3 scripts/validate.py path/to/foo.cheat
+python3 scripts/validate.py path/to/foo.cheat --strict
 
 # 格式化检查（可选）
-python3 skills/navi/scripts/validate.py path/to/foo.cheat --fix  # 原地规范化（去尾空格等）
+python3 scripts/validate.py path/to/foo.cheat --fix  # 原地规范化（去尾空格等）
 
 # 交互式预览（需 navi + fzf）
 navi --path "/tmp" --query "关键词"

@@ -1,8 +1,9 @@
 ---
 name: git-commit-me
 description: Generates standardized git commit messages following the Conventional Commits format with Chinese descriptions. Use when committing changes, creating git commits, or writing commit messages.
+compatibility: Requires git
 metadata:
-  version: "1.3.0"
+  version: "1.3.1"
 ---
 
 # Git Commit Message Generation

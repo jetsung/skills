@@ -4,7 +4,7 @@ description: 使用 just 编写、运行和维护 justfile 命令集。当用户
 license: CC0-1.0
 compatibility: 需 just 二进制（>=1.0）；部分特性标注最低版本。POSIX sh 默认，Windows 需 sh（Git for Windows / Cygwin）或配置 shell。
 metadata:
-  version: "1.0.3"
+  version: "1.0.4"
   upstream: https://github.com/casey/just
   upstream-doc: https://raw.githubusercontent.com/casey/just/refs/heads/master/README.md
   book: https://just.systems/man/en/
@@ -12,7 +12,7 @@ metadata:
 
 # Just — 命令运行器
 
-`just` 是 `make` 语法的项目命令运行器，配方存于 `justfile`/`.justfile`，`just <recipe>` 执行。上游：`https://raw.githubusercontent.com/casey/just/refs/heads/master/README.md`（书籍版 `https://just.systems/man/en/`），更新 `python3 skills/just/scripts/update.py`。
+`just` 是 `make` 语法的项目命令运行器，配方存于 `justfile`/`.justfile`，`just <recipe>` 执行。上游：`https://raw.githubusercontent.com/casey/just/refs/heads/master/README.md`（书籍版 `https://just.systems/man/en/`），更新脚本见下文「更新」节（相对本 SKILL 目录）。
 
 ## 何时使用
 
@@ -99,8 +99,8 @@ just; just build release; just test
 上游：`https://raw.githubusercontent.com/casey/just/refs/heads/master/README.md`。`references/raw.md` 为手炼紧凑知识库（非逐字去噪）：
 
 ```sh
-python3 skills/just/scripts/update.py --check  # 抓取上游并校验是否需手炼
-python3 skills/just/scripts/update.py          # 抓取失败时仅提示手炼（>40K 时不覆盖）
+python3 scripts/update.py --check  # 抓取上游并校验是否需手炼
+python3 scripts/update.py          # 抓取失败时仅提示手炼（>40K 时不覆盖）
 ```
 
 直连→GitHub API→`https://filetas.asfd.cn` 代理（`IS_CHINA=1` 自动）。上游大改时手炼 `raw.md` 并同步 `references/*.md`，后 bump `metadata.version`。

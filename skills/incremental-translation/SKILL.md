@@ -1,8 +1,9 @@
 ---
 name: incremental-translation
-description: 通用中文文档项目的增量更新与 AI 翻译工作流。包含拉取上游最新文档、对比改动、生成待翻译列表以及执行增量翻译。不绑定特定项目，通过环境变量与 deploy.sh 适配任意文档仓库。
+description: 通用中文文档项目的增量更新与 AI 翻译工作流：拉取上游最新文档、对比改动、清理已删除译文、生成待翻译列表并执行增量翻译。当用户要求同步/更新中文文档项目、合并上游文档变更、增量翻译文档、清理已删除文档的译文，或提到 deploy.sh --incremental、aitr 翻译流程时使用；不绑定特定项目，通过环境变量与 deploy.sh 适配任意文档仓库。
+compatibility: 项目根目录需 deploy.sh（约定 UPSTREAM_URL/BRANCH 等变量）；aitr CLI 工具（翻译环节）
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
 ---
 
 # 增量翻译工作流 Skill (Incremental Translation Workflows)

@@ -14,7 +14,10 @@
   - [incremental-translation](#incremental-translation)
   - [just](#just)
   - [model-channel-sync](#model-channel-sync)
+  - [model-update](#model-update)
   - [navi](#navi)
+  - [nginx-site](#nginx-site)
+  - [stalwart-deploy](#stalwart-deploy)
   - [update-gh-action-version](#update-gh-action-version)
 - [安装](#安装)
 - [添加新 Skill](#添加新-skill)
@@ -200,6 +203,33 @@ cat article.md | uv run --script skills/flarum-publish/scripts/publish.py "标�
 
 ---
 
+### model-update
+
+> 从上游渠道获取模型列表并新增/更新到目标 AI 平台配置：读取 `<CHANNEL>_BASE_URL` 与 `<CHANNEL>_API_KEY`，请求 OpenAI 兼容 `/models`，缓存到 `~/.cache/models/<渠道>.jsonc`，由 AI 依据目标平台格式生成字段映射，再按模型 id 幂等合并、备份并校验写入。
+
+- **触发场景**：「添加/更新 <渠道> 渠道到 <平台>」「把 XX 渠道的模型更新到 pi」「给 pi 加 XX 渠道」或要求从上游渠道同步模型到某平台
+- **路径**：`skills/model-update/`
+- **依赖**：`python3`、能访问上游渠道 `/models` 接口的网络；`<CHANNEL>_BASE_URL` / `<CHANNEL>_API_KEY` 环境变量
+
+**特性：**
+
+- 目标平台格式是转换权威，字段映射由 AI 依据语义生成；脚本只负责确定性的抓取、缓存与批量复制
+- `references/` 收录各目标平台配置格式（写入前按需渐进加载）与渠道 API 参数 schema
+- 完整闭环：环境变量检查 → `/models` 抓取 → 源缓存 → 可用性实测（429 可用/404 生图判定）→ AI 映射 → 备份合并 → 写后验证
+
+**用法：**
+
+```bash
+# 抓取上游模型并实测可用性
+python3 skills/model-update/scripts/fetch_models.py
+python3 skills/model-update/scripts/test_models.py
+
+# 按映射批量转换后合并写入目标平台
+python3 skills/model-update/scripts/apply_mapping.py
+```
+
+---
+
 ### navi
 
 > 创建和管理 navi 交互式 cheatsheet（.cheat/.cheat.md）：支持变量 `<var>`、动态候选 `$ var:`、依赖继承 `@`、多行 snippet 与 fzf 选项定制。
@@ -252,6 +282,67 @@ just --fmt
 # 更新上游文档快照
 python3 skills/just/scripts/update.py --check
 python3 skills/just/scripts/update.py
+```
+
+---
+
+### nginx-site
+
+> 管理 Nginx 站点配置的增删改查：新增站点（反向代理/静态目录/PHP/路径前缀路由）、查询站点列表与详情、修改 upstream/证书/日志、删除站点、Docker 容器后端 IP 同步、`nginx -t` 校验与 reload。
+
+- **触发场景**：nginx 站点、反代配置、upstream、conf.d、新增/删除/修改站点、ssl 证书配置、acme 证书
+- **路径**：`skills/nginx-site/`
+- **依赖**：`nginx`；Docker 容器后端时需要 `docker`
+
+**特性：**
+
+- 环境检测优先：每次会话先确认站点目录、include 方式、upstream 定义位置等布局约定，再按本环境约定操作
+- 三类站点模板（HTTPS 反代含 WebSocket / 静态 / PHP fastcgi）与路径前缀路由变体
+- 配套脚本 `scripts/nginx-upstream.sh`：从 Docker 容器实时读取 IP 维护 upstream（`add` / `ip` / `list` / `sync`），`sync` 可检测容器重建后的 IP 漂移
+- 本机 /etc/nginx 布局与初始化脚本用法见 `references/local-environment.md`
+
+**用法：**
+
+```bash
+# 查容器 IP 并追加 upstream（已存在则跳过，自动 nginx -t）
+skills/nginx-site/scripts/nginx-upstream.sh add <容器名> <upstream名> <端口> [-n <网络>]
+
+# 校验 upstreams.conf 与容器 IP 是否漂移
+skills/nginx-site/scripts/nginx-upstream.sh sync
+```
+
+---
+
+### stalwart-deploy
+
+> 快速部署 Stalwart 邮件服务器（Docker Compose + nginx 反代 + DNS + 证书 + 账户）并管理运行中的部署：bootstrap 初始化、TLS 证书安装、Cloudflare DNS 记录写入、邮箱账户创建与端到端收发验证。
+
+- **触发场景**：部署邮件服务器、stalwart、邮件服务搭建、JMAP 服务器、自建邮箱、SMTP/IMAP 服务、邮件服务器收发异常排查
+- **路径**：`skills/stalwart-deploy/`
+- **依赖**：Docker Engine + Compose 插件；nginx（反代）；`curl` + `python3`（JMAP API）；Cloudflare API token（自动 DNS，可选）
+
+**特性：**
+
+- 五个阶段全自动：容器启动与 bootstrap → nginx 反代 → TLS 证书（File 引用，私钥不经过 API）→ DNS 记录（MX/SPF/DKIM/DMARC/SRV/CAA）→ 账户与验证
+- 六个子命令：`interactive` / `deploy` / `status` / `add-user` / `send-test` / `destroy`
+- 实测 gotchas 内置：反代 clientIpSource 必改、587/143/110 默认无监听器需手动添加并重启、监听器变更不动态生效等
+- 详细 API 操作按需加载：`references/jmap-api.md`（方法速查、587 监听器、多域名登录修复）、`references/cloudflare-dns.md`（记录格式与权限）
+
+**用法：**
+
+```bash
+# 交互式引导部署
+bash skills/stalwart-deploy/scripts/stalwart-deploy.sh interactive
+
+# 全参数一步部署
+bash skills/stalwart-deploy/scripts/stalwart-deploy.sh deploy \
+  --hostname mail.example.com --domain example.com --public-ip 1.2.3.4 \
+  --cert /path/fullchain.pem --key /path/privkey.pem \
+  --cf-token <token> --cf-zone-id <zone-id>
+
+# 检查部署状态 / 创建账户 / 测试收发
+bash skills/stalwart-deploy/scripts/stalwart-deploy.sh status
+bash skills/stalwart-deploy/scripts/stalwart-deploy.sh add-user <用户名> <域名> <密码>
 ```
 
 ---

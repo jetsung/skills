@@ -8,7 +8,7 @@ description: >-
   或要求从上游渠道同步模型到某平台时使用。
 compatibility: Requires python3 and network access to the upstream channel's /models endpoint.
 metadata:
-  version: "1.7.0"
+  version: "1.7.1"
 ---
 
 # 模型渠道新增与更新（上游 → 目标平台）
@@ -230,3 +230,11 @@ PYTHONDONTWRITEBYTECODE=1 python3 scripts/guard_channel_add.py <channel>
 - 明文密钥只允许写入目标用户级配置的必要字段；相关配置与备份切勿提交到版本库。
 - 运行 Python 脚本时使用 `PYTHONDONTWRITEBYTECODE=1`，避免生成 `__pycache__`。
 - **渠道新增约束**：除非用户显式声明，否则不得主动添加 opencode / openrouter 渠道（第 7 步守卫脚本强制）；更新已有渠道模型不受此限。
+
+## 测试
+
+修改 `scripts/` 下脚本后运行单元测试：`scripts/test_fetch_models.py` 是 `scripts/fetch_models.py` 的标准库测试。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_*.py' -v
+```

@@ -10,7 +10,7 @@ description: >-
   支持配置文件中所有 OpenAI 兼容渠道（openrouter、kilo、opencode、newapi、nvidia、atomgit 等）。
 compatibility: Requires curl, python3 (with PyYAML), and network access to provider APIs.
 metadata:
-  version: "1.12.1"
+  version: "1.12.2"
 ---
 
 # 模型渠道配置管理（免费提取与多工具同步）
@@ -119,7 +119,7 @@ metadata:
 - **中转站渠道**（`pi_cache.py` 的 `FORCE_NO_MODEL_FILTER`，当前为 openrouter、nvidia）：判定依据是 pi 模型条目的 **`vendor` 字段值（不区分大小写）** 命中名单（渠道 key 命中也兜底生效），如某渠道模型的 `vendor` 为 `Openrouter` 即视为中转站。此类渠道 `/models` 可读但模型列表与 pi 不一一对应（聚合/改名），**按 no_models_api 方式处理**——同步时直接以 pi 写死的模型列表为准（不做失效过滤），**参数值（contextWindow/maxTokens/input 等）仍从缓存原装数据取**
 - **模型失效过滤**：同步时 `/models` 可读的渠道只添加实时列表中仍存在的模型——pi 有但实时缓存中已不存在的模型**不添加**（`pi_cache.filter_models`，剔除的在报告中注明）
 - **只同步文本模型**：pi 模型条目 `input` 字段缺省默认 `["text"]`（视为文本模型）；`input` 存在时必须包含 `text` 才同步——`["text","image"]` 的视觉模型照常同步，纯 `image`/`ocr` 等不支持文本输入的模型**不同步**（`pi_cache.is_text_model`，剔除的在报告中注明）。上游免费模型提取（`fetch_free.py`）同步剔除 id 含 `ocr` 的模型
-- **系列白名单 + 9 个月时间窗**（nvidia / amd / jiutian）：同步时剔除系列不在 `pi_cache.SERIES_ALLOW`（`minimax`/`mimo`/`glm`/`qwen`/`deepseek`/`kimi`/`step`/`muse`/`hy`）的模型，并剔除 `/models` 的 `created` 早于 9 个月前的模型；**无 `created` 数据的模型保留**。`SKIP_SERIES_FILTER=1` / `SKIP_TIME_FILTER=1` 可分别跳过，剔除项在报告中注明
+- **系列白名单 + 9 个月时间窗**（nvidia / amd / jiutian）：同步时剔除系列不在 `pi_cache.SERIES_ALLOW`（`minimax`/`mimo`/`glm`/`qwen`/`deepseek`/`kimi`/`step`/`muse`/`hy`）的模型，并剔除 `/models` 的 `created` 早于 9 个月前的模型；**无 `created` 数据的模型保留**。`SKIP_SERIES_FILTER=1` / `SKIP_TIME_FILTER=1` 可分别跳过，剔除项在报告中注明；`/models` 无 `created` 数据的模型按人工维护的发布时间基准 `references/model-release-dates.md` 校对是否在时间窗内
 - **生图模型不入 pi/omp**：走 `/images/generations` 端点的图片生成模型（`/models` 的 `output_modalities` 只含 `image`，或 chat 实测 404 `model is not found`——生图模型不支持 chat，404 即判定信号，无需探测 images 端点）**禁止写入 pi（`~/.pi/agent/models.json`）与 omp（`~/.omp/agent/models.yml`）**——两平台把 `models.json`/`models.yml` 里的条目一律当聊天模型（api 只有聊天类取值，schema 无字段可声明 image 类型；pi 的生图调用 `models.generateImages` 仅认内置 catalog 注册的 image 模型，如 openrouter 的 `google/gemini-2.5-flash-image`），生图模型写进去选中即报错，毫无可用路径。pi 已有的生图遗留条目在同步/清理时**移除**（报告中注明）；如确需使用生图模型，只能写 provider extension，不属于配置文件同步范围。其它平台同样不写：codebuddy 只有聊天模型条目（`supportsImages` 是图片**输入**开关）、atomcode 只有聊天模型 + `supports_vision`、zcode/dsh/qoder/dbx/omp 的条目也一律按聊天模型处理，故生图/视频/音频输出模型由各同步脚本经 `pi_cache.filter_models` 统一剔除
 - **决策模型（classifier）例外**：`/models` 的 `output_modalities` 含 `decision` 的模型（如 amd 的 `d3`、`d3-flash`、`Clef`）是 **classifier（决策模型）**，不是多模态/非对话模型——`model_probe.py` 会单列标注（`classifier` 列 + 小结），且**不受系列白名单与 9 个月时间窗过滤**（`channel_rules` 豁免）；`pi_cache.filter_models` 对 `type: "classifier"` 条目豁免失效/文本/系列/时间四类过滤，默认同步时以原因「分类器」剔除（其它平台无 classifier 能力，atomcode 亦然——它只有文本聊天模型 + `supports_vision` 布尔），`keep_classifier=True` 时原样保留。**写入位置仅限 pi provider extension**（`~/.pi/agent/extensions/*.ts`）：`registerProvider` 中声明 `type: "classifier"` + `api: "typesafe-system-one"`、provider 级 `compat.imageInput`（AMD 为 `"images"`，`sendImageOptInHeader: false`）、并按 `api` 提供 `classifiers` 实现；**不能写 `models.json`**——`provider-composer.modelFromJson` 忽略条目 `type`，只会生成为聊天模型（选中即报错）。pi 内只能经 codemode 的 `models.classify()` 或扩展 `ctx.modelRegistry.classify()` 调用，**不出现在 `/model`**。
 - **数据权威顺序**：渠道与模型**以 pi 为准**（哪些渠道、哪些模型），但**数据内容以缓存为准**（缓存是检查后的快照：不可用渠道已被剔除、失效模型已被标记）
@@ -366,7 +366,7 @@ python3 scripts/sync-opencode-to-mimocode.py --dry-run
 
 - **不得主动添加 opencode / openrouter 渠道**（除非用户显式声明）：同步脚本在目标平台（omp/zcode/qoder/dbx 等）**无对应渠道时禁止自动新建**这两个渠道的 provider，仅在用户显式声明添加（`ALLOW_NO_AUTO_ADD=1` 或渠道在 `ALLOW_NO_AUTO_ADD` 列表）时放行。**存量/已有 provider 的模型更新不受限**，仅限制"新建渠道"动作；opencode/dsh 脚本本身无自动新建（无匹配即跳过），codebuddy 为扁平结构无渠道层级，均不受影响。实现：`pi_cache.no_auto_add()` 统一守卫（`NO_AUTO_ADD_CHANNELS`），各脚本新建分支调用。
 - **Magpie 本地服务渠道**（本地电脑部署的服务，如 `127.0.0.1:3425`）：**无论是否启用都需要添加**（作为渠道存在，如 omp 的 `magpie`）；**若服务未启动，除非显式指定，否则不修改该渠道的模型列表**。判定：本地地址（`127.0.0.1` / `localhost` / `0.0.0.0` 或内网回环）且 `/models` 或 chat 实测连接失败（如 `Connection refused`）→ 视为服务未启动，同步时**保留渠道但跳过模型更新**（不新增/不删除/不改模型列表），仅当用户显式指定（如 `MAGPIE_FORCE=1` 或 `--with-magpie`）才强制更新。magpie 渠道**不在 pi 基准**（pi 的 `models.json` 无此渠道），故 pi→omp 等同步天然不会动它；此规则约束**任何可能触碰本地渠道的同步路径**。
-- **系列白名单 + 9 个月时间窗（nvidia / amd / jiutian）**：这三个渠道在同步与查看（`model_probe.py list/test`）时默认只保留 `SERIES_ALLOW` 系列：`minimax`、`mimo`、`glm`、`qwen`、`deepseek`、`kimi`、`step`、`muse`、`hy`（腾讯混元，如 `hy3`、`hy4-preview`）（取 id 中 model 部分开头连续字母前缀，不区分大小写：`qwen/qwen3.8-27b` → `qwen`、`DeepSeek-V4-Flash` → `deepseek`），其它系列（minicpm、gemma、moma、jiutian 等）剔除；同时剔除 `/models` 的 `created` 早于 **9 个月**前的模型，**无 `created` 数据的模型保留**（国内网关多不返回发布时间，不能据此判为过期）。`SKIP_SERIES_FILTER=1` 跳过系列过滤、`SKIP_TIME_FILTER=1` 跳过时间窗。**classifier（decision 输出）不受这两条约束**。查看（`model_probe.py list/test`）另按 id 剔除 tts / rerank / embedding / asr / whisper 等非对话模型（`/models` 缺模态字段时兜底）。实现：`pi_cache.filter_models()`（同步）、`model_probe.channel_rules()`（查看）
+- **系列白名单 + 9 个月时间窗（nvidia / amd / jiutian）**：这三个渠道在同步与查看（`model_probe.py list/test`）时默认只保留 `SERIES_ALLOW` 系列：`minimax`、`mimo`、`glm`、`qwen`、`deepseek`、`kimi`、`step`、`muse`、`hy`（腾讯混元，如 `hy3`、`hy4-preview`）（取 id 中 model 部分开头连续字母前缀，不区分大小写：`qwen/qwen3.8-27b` → `qwen`、`DeepSeek-V4-Flash` → `deepseek`），其它系列（minicpm、gemma、moma、jiutian 等）剔除；同时剔除 `/models` 的 `created` 早于 **9 个月**前的模型，**无 `created` 数据的模型保留**（国内网关多不返回发布时间，不能据此判为过期；需人工校准时查 `references/model-release-dates.md` 发布时间基准）。`SKIP_SERIES_FILTER=1` 跳过系列过滤、`SKIP_TIME_FILTER=1` 跳过时间窗。**classifier（decision 输出）不受这两条约束**。查看（`model_probe.py list/test`）另按 id 剔除 tts / rerank / embedding / asr / whisper 等非对话模型（`/models` 缺模态字段时兜底）。实现：`pi_cache.filter_models()`（同步）、`model_probe.channel_rules()`（查看）
 - **AMD 渠道全量同步**：不区分免费/付费，同步时全量写入所有模型（受上述系列白名单与 9 个月时间窗过滤后）；**classifier（`d3` / `d3-flash` / `Clef`）除外**——它们不进 `models.json`，只经 provider extension 注册（见下条）
 - **AMD 决策模型（classifier）**：`d3`、`d3-flash`、`Clef` 的输出是 `decision`，只能走 pi 的 codemode `models.classify()`。落盘位置 `~/.pi/agent/extensions/amd-classifier.ts`：独立 provider `amd-classifier`（**不能并入 `amd`**——extension 的 `models` 会整体替换该 provider 的全部模型，吞掉 `models.json` 的聊天模型），三个条目均 `type: "classifier"`、`api: "typesafe-system-one"`、`input: ["text","image"]`、`contextWindow: 32768`、`cost` 全 0，provider 级 `compat: { imageInput: "images", sendImageOptInHeader: false }`（AMD 用 Clef 风格 data URL 数组），`classifiers["typesafe-system-one"]` 自带 `POST {baseUrl}/systemone` 实现（扩展内不能 import pi-ai 子路径，需用全局 `fetch` + `options.apiKey`）。调用：`models.getModelOfType("classifier", "amd-classifier", "d3")`。启用 codemode：`settings.json` 的 `defaultTools` 含 `+codemode`
 - **Sense 渠道版本族精简**：只保留每个系列的最新版模型（如 `sensenova-6.7-flash-lite` 和 `sensenova-6.8-flash-lite` 只保留后者）；同系列（id 含相同前缀）按版本号排序取最高
@@ -417,6 +417,14 @@ python3 scripts/update-channel-key.py --channel moss --host mosi.cn --targets qo
 - JSON：`python3 -m json.tool`；kilo CLI 另用 `kilo config check`（须无 `Unrecognized keys` / `Skipped invalid model`）
 - YAML：`python3 -c "import yaml;yaml.safe_load(open(...))"`
 - 各同步脚本自带断言校验：只允许 models 新增、apiKey 更新与 baseURL/kind 空值补充
+- **全平台对齐校验**（多平台同步后核对渠道集合与模型列表是否与 pi 基准一致）：
+
+```bash
+python3 scripts/verify_alignment.py          # 渠道级对齐 + 模型级抽查（newapi / agllm）
+python3 scripts/verify_alignment.py --full   # 模型级校验扩展到全部渠道
+```
+
+> 说明：opencode / kilo CLI 部分渠道的 baseURL 是 `{env:XXX_BASE_URL}` 占位符，主机无法字面比对，脚本按「渠道 key 存在即对齐」处理；atomcode 的 AtomGit 为内置账号，视为豁免项。
 
 > **是否写入、写入哪些工具由用户决定，不要擅自修改任何配置文件。**
 
