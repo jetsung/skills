@@ -5,6 +5,7 @@
 ## 目录
 - [项目简介](#项目简介)
 - [Skills 列表](#skills-列表)
+  - [atomgit-web-token](#atomgit-web-token)
   - [atuin](#atuin)
   - [flarum-publish](#flarum-publish)
   - [git-commit-me](#git-commit-me)
@@ -28,6 +29,23 @@
 本项目收录了日常开发中常用的 Agent Skills，每个 Skill 包含一份 `SKILL.md`（描述触发条件与使用规范）以及可选的辅助脚本。AI 助手加载后可根据指令自动执行对应任务。
 
 ## Skills 列表
+
+### atomgit-web-token
+
+> 获取 atomgit.com 网页登录态中的 `GITCODE_ACCESS_TOKEN`，并可通过 MirGit MCP 刷新 AtomGit 平台账号的网页令牌。
+
+- **触发场景**：获取/复制/刷新 atomgit 令牌、`GITCODE_ACCESS_TOKEN`；把网页令牌同步到 MirGit 的 AtomGit 账号
+- **路径**：`skills/atomgit-web-token/`
+- **依赖**：sctl MCP（daemon 与 ScriptCat 扩展在线，无需配对 sctl Browser）、MirGit MCP；脚本从 gist 地址安装，不存本地副本
+
+**特性：**
+
+- 三步流程：连接 sctl MCP 并安装/复用后台脚本 → `scripts_run` 触发运行并从 `GM_log` 读取密钥 → MirGit MCP `list_platforms` 核对账号、用户二次确认后 `update_platform` 同步 `web_token`
+- 令牌为 JWT（HS512），payload 的 `sub` 用于核对 MirGit 平台账号是否同一人；约 24 小时有效
+- 写入 MirGit 前强制二次确认；完整密钥属凭据，仅在用户明确要求时输出，不落仓库、不写日志
+- 明确区分 ScriptCat 实例（`scripts_*` 可用）与 sctl Browser（`NO_BROWSER_CONNECTED` 属正常），不误引导安装
+
+---
 
 ### atuin
 
@@ -89,7 +107,7 @@ feat(utils): 添加常用工具函数
 
 > 发布文章（主题）到 Flarum 论坛：通过 REST API 创建讨论，支持按名称匹配标签；也可将 GitHub 项目链接整理为中文论坛文章后发布。
 
-- **触发场景**：发布/投稿文章到 Flarum 论坛、同步内容到论坛、把 GitHub 项目整理成论坛文章
+- **触发场景**：发布/投稿文章到 Flarum 论坛、同步内容到论坛、把 GitHub 项目整理成论坛文章、转存图片到论坛图床；文章发布后以关键词（如「整理教程」）触发教程回帖
 - **路径**：`skills/flarum-publish/`
 - **依赖**：`uv`（`uv run --script` 自动装 `requests`）；图片压缩可选 `oxipng`/`rimage`/`resvg`；环境变量 `FLARUM_URL`、`FLARUM_TOKEN`（可选 `FLARUM_USER_ID`）
 
@@ -100,6 +118,7 @@ feat(utils): 添加常用工具函数
 - 标签按名称或 slug 自动匹配 ID，二级标签自动补全父级，匹配失败时列出可用标签
 - 正文支持 Markdown，通过 JSON:API 规范的 `POST /api/discussions` 创建
 - 提供 GitHub 项目 → 中文文章工作流（`docs/github-article.md`）与文章模板（`examples/demo.md`）
+- 可选「项目教程回帖」：用户以关键词触发后整理为基础使用教程，经确认用 `scripts/reply.py` 回帖到原文下（agent 不主动触发）
 - 发布前须经用户确认，发布成功后返回讨论链接
 
 **用法：**
@@ -191,15 +210,18 @@ cat article.md | uv run --script skills/flarum-publish/scripts/publish.py "标�
 
 > 管理 AI 模型渠道配置：①提取真正可用的免费/零价模型；②以 pi 等平台配置为基准，将渠道、模型、APIKEY 同步到多个 agent 工具的配置文件。
 
-- **触发场景**：查询渠道免费模型、测试模型可用性、把模型/密钥同步到 pi、omp、opencode、dsh、zcode、qoder-cn 等工具
+- **触发场景**：查询渠道免费模型、测试模型可用性、把模型/密钥同步到 pi、omp、opencode、mimocode、kilo CLI、dsh、zcode、qoder、codebuddy、dbx、atomcode 等工具
 - **路径**：`skills/model-channel-sync/`
-- **依赖**：`curl`、`python3`、目标渠道的 `baseUrl` 与 `apiKey`
+- **依赖**：`curl`、`python3`（含 PyYAML）、目标渠道的 `baseUrl` 与 `apiKey`；dbx 同步另需 `uv`（临时注入 secretstorage + cryptography）
 
 **特性：**
 
 - 支持 openrouter、kilo、opencode、newapi、nvidia、atomgit 等所有 OpenAI 兼容渠道
 - 「抓取 → 筛选（按价格=0 / free 标签 / 关键词）→ 连通性实测 → 剔除不可用」完整闭环
-- 按各工具配置文件结构（pi / omp / opencode / dsh / zcode / qoder-cn）分别匹配渠道、合并模型、更新密钥并写回校验
+- 按各工具配置文件结构（pi / omp / opencode / mimocode / kilo CLI / dsh / zcode / qoder / codebuddy / dbx / atomcode）分别匹配渠道、合并模型、更新密钥并写回校验
+- `pi_cache.py` 统一缓存与渠道两段式实测（端点探测 + chat 实测，429 视为可用），同步脚本只读缓存不重复探测
+- 渠道密钥轮换 `update-channel-key.py`：把写死明文平台的 `apiKey` 更新为环境变量现值，密钥不回显、自动备份与断言校验
+- 全平台对齐校验 `verify_alignment.py`：以 pi 为基准核对各平台渠道集合与模型列表
 
 ---
 
@@ -254,6 +276,8 @@ python3 skills/navi/scripts/validate.py /tmp/my.cheat
 # 预览（需 navi）
 navi --path "/tmp" --query "关键词"
 ```
+
+---
 
 ### just
 
@@ -349,11 +373,11 @@ bash skills/stalwart-deploy/scripts/stalwart-deploy.sh add-user <用户名> <域
 
 ### update-gh-action-version
 
-> 自动检测并更新 GitHub Actions 工作流文件中使用的 Action 版本至最新主版本。
+> 自动更新 GitHub Actions 工作流文件中使用的 Action 版本，替换为具体的版本 tag（仓库无任何 tag 时使用最新 commit id）。
 
-- **触发场景**：需要升级 workflow 中的 action 版本
+- **触发场景**：需要更新或升级 workflow 中的 action 版本
 - **路径**：`skills/update-gh-action-version/`
-- **依赖**：`curl`、`sed`、GitHub API 访问（可设置 `GITHUB_TOKEN` 提高速率限制）
+- **依赖**：`curl`、GNU `sed`/`sort`、GitHub API 访问（可设置 `GITHUB_TOKEN` 提高速率限制）
 
 **用法：**
 
@@ -370,10 +394,10 @@ skills/update-gh-action-version/scripts/update_action.sh .test/test/ actions/che
 
 **工作原理：**
 
-1. 扫描目标目录下的 `.yml` / `.yaml` 文件
-2. 通过 GitHub API 查询每个 Action 的最新 release tag
-3. 提取主版本号（如 `v4.1.0` → `v4`）
-4. 使用 `sed` 批量替换工作流文件中的版本引用
+1. 扫描目标目录下的 `.yml` / `.yaml` 文件，跨文件去重收集 action，避免重复请求 API
+2. 通过 GitHub API 按序解析最新版本：最新 release tag → 最新 tag（无 release 时按版本排序）→ 最新 commit id（仓库无 tag 时）
+3. 使用 `sed` 将版本引用替换为具体版本 tag 或完整 40 位 commit SHA
+4. 已有完整 commit SHA 与分支引用（如 `@main`）保持不动，不被误替换
 
 ---
 
