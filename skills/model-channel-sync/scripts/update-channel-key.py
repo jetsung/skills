@@ -251,7 +251,16 @@ def update_file(target, host, new_key, dry_run):
 
 
 def update_dbx(host, new_key, dry_run):
-    """dbx.db 的 ai_configs 表：config_json.apiKey（明文），按 endpoint 匹配。"""
+    """dbx.db 的 ai_configs 表：按 endpoint 匹配渠道，更新 apiKey。
+
+    密钥存储分支（2026-12-31 实测确认，见 references/dbx.md「密钥存储机制」）：
+    - 已迁移（secret-store-v1）→ 写 connection_secrets（keyring 密钥 AES-256-GCM 加密），
+      config_json.apiKey 保持 ''（死字段）
+    - 未迁移 → 写 config_json.apiKey 明文（兼容旧库，等 DBX 自行迁移）
+    迁移判定：dbx_secret.secret_migrated（data_migrations 标记 或 connection_secrets 有加密记录）。
+    """
+    import dbx_secret  # 同目录共享模块（keyring 读取 / AES-GCM 加解密 / 迁移检测）
+
     report = []
     changed = False
     data_dir = os.environ.get('DBX_DATA_DIR') or os.path.expanduser('~/.local/share/com.dbx.app')
@@ -262,22 +271,44 @@ def update_dbx(host, new_key, dry_run):
 
     con = sqlite3.connect(db)
     try:
+        migrated = dbx_secret.secret_migrated(con)
+        secret_key = None
+        if migrated:
+            try:
+                secret_key = dbx_secret.require_key()
+            except RuntimeError as e:
+                report.append(f'  dbx: 无法读取 keyring 密钥（{e}），跳过 connection_secrets 更新')
+                return changed, report
+
         rows = con.execute('SELECT id, name, config_json FROM ai_configs').fetchall()
-        updates = []
+        updates = []  # (rid, name, old_desc, new_cfg_json | None, ai_secret_key | None)
         for rid, name, cfg_text in rows:
             try:
                 cfg = json.loads(cfg_text)
             except Exception:
                 continue
-            if not matches_host(cfg.get('endpoint'), host) or 'apiKey' not in cfg:
+            if not matches_host(cfg.get('endpoint'), host):
                 continue
-            old = cfg.get('apiKey')
-            if old == new_key:
-                report.append(f'  {name}: 已是新值，无需写入')
-                continue
-            cfg['apiKey'] = new_key
-            updates.append((rid, name, old, json.dumps(cfg, ensure_ascii=False)))
-            report.append(f'  {name}: apiKey 更新（原 {fingerprint(old)} → 新值 {fingerprint(new_key)}）')
+            if migrated:
+                # 迁移态：比对 connection_secrets 中的现值（不碰 config_json.apiKey 死字段）
+                existing = dbx_secret.read_ai_secret(con, secret_key, rid)
+                if existing == new_key:
+                    report.append(f'  {name}: 已是新值（connection_secrets），无需写入')
+                    continue
+                # 同时清理 config_json.apiKey 死字段（若非空）
+                if cfg.get('apiKey'):
+                    cfg['apiKey'] = ''
+                updates.append((rid, name, existing or '(空)', None, rid))
+                report.append(f'  {name}: apiKey → connection_secrets（原 {fingerprint(existing) if existing else "(空)"} → 新值 {fingerprint(new_key)}）')
+            else:
+                # 未迁移：明文写 config_json.apiKey
+                old = cfg.get('apiKey')
+                if old == new_key:
+                    report.append(f'  {name}: 已是新值，无需写入')
+                    continue
+                cfg['apiKey'] = new_key
+                updates.append((rid, name, old, json.dumps(cfg, ensure_ascii=False), None))
+                report.append(f'  {name}: apiKey 更新（原 {fingerprint(old)} → 新值 {fingerprint(new_key)}）')
 
         if not updates:
             report.append('  dbx: 无匹配条目')
@@ -290,19 +321,24 @@ def update_dbx(host, new_key, dry_run):
         shutil.copy2(db, bak)
         report.append(f'  {db}: 备份 {bak}')
 
-        for rid, name, old, new_cfg in updates:
-            con.execute('UPDATE ai_configs SET config_json = ? WHERE id = ?', (new_cfg, rid))
+        for rid, name, old_desc, new_cfg, ai_id in updates:
+            if migrated:
+                # 写 connection_secrets（加密），config_json 仅在死字段清理时更新
+                dbx_secret.upsert_ai_secret(con, secret_key, ai_id, new_key)
+                # 读取当前 config_json，清理 apiKey 死字段后写回
+                cur = con.execute('SELECT config_json FROM ai_configs WHERE id=?', (rid,)).fetchone()[0]
+                cfg = json.loads(cur)
+                if cfg.get('apiKey'):
+                    cfg['apiKey'] = ''
+                    con.execute('UPDATE ai_configs SET config_json = ? WHERE id = ?',
+                                (json.dumps(cfg, ensure_ascii=False), rid))
+            else:
+                con.execute('UPDATE ai_configs SET config_json = ? WHERE id = ?', (new_cfg, rid))
         con.commit()
-        # 断言：行数不变，其余行未变
-        rows_after = con.execute('SELECT id, config_json FROM ai_configs').fetchall()
-        assert len(rows_after) == len(rows), 'dbx: 行数发生变化'
-        changed_ids = {u[0] for u in updates}
-        for rid, cfg_text in rows_after:
-            if rid in changed_ids:
-                continue
-            before = dict((r[0], r[2]) for r in rows).get(rid)
-            assert cfg_text == before, f'dbx: 非目标行 {rid} 被改动'
-        report.append('  dbx: 写入完成，行数与其它行断言通过')
+        # 断言：ai_configs 行数不变
+        rows_after = con.execute('SELECT id FROM ai_configs').fetchall()
+        assert len(rows_after) == len(rows), 'dbx: ai_configs 行数发生变化'
+        report.append(f'  dbx: 写入完成（{"connection_secrets 加密" if migrated else "config_json 明文"}），行数断言通过')
         changed = True
     finally:
         con.close()

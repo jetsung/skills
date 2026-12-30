@@ -300,7 +300,7 @@ done
 | zcode | `references/zcode.md` | 规则式（`personalModelIds`/`modelOrder` + `providerModelRules`） | **写死明文实值**（不支持 env 引用） |
 | qoder | `references/qoder.md` | `providers.{qoder-custom-{UUID}}.models` 数组（id 字段名为 `model`） | **写死明文实值**（渠道顶层） |
 | codebuddy | `references/codebuddy.md` | 扁平 models 数组（无渠道层级，每模型独立条目）；**仅支持 OpenAI Chat Completions**，`url` 必须是完整路径（`/chat/completions` 结尾） | **写死明文实值**（现有 `${VAR}` 条目一并转换；IDE 侧只认明文） |
-| dbx | `references/dbx.md` | 每渠道一条 `ai_configs` 记录（name=渠道显示名；`config_json.models` 与顶层 `models` 列**固定写 `[]`**，pi 模型清单不写入，仅同步连接信息与选中 `model`） | **写死明文实值**（写入 `config_json.apiKey`） |
+| dbx | `references/dbx.md` | 每渠道一条 `ai_configs` 记录（name=渠道显示名；`config_json.models` 与顶层 `models` 列**固定写 `[]`**——字符串数组是启动杀手，v0.6.86 `AiModelListItem` 只接受对象数组或 `[]`；pi 模型清单不写入，仅同步连接信息与选中 `model`） | **按迁移态分支**：已迁移（secret-store-v1）→ 写 `connection_secrets`（AES-256-GCM 加密，keyring 密钥）；未迁移 → 写 `config_json.apiKey` 明文（死字段，待 DBX 迁移）。脚本用 `uv run --with secretstorage --with cryptography` 运行 |
 | atomcode | `references/atomcode.md` | TOML 新式结构：`[provider_accounts.<账号id>]`（provider/base_url）+ `[models."<账号id>/<模型id>"]`（account/model/display_name/context_window/supports_vision）；文本级追加（环境无 TOML 写入库），原文件逐字保留 | 只写 `$VAR` 形式引用（从 pi 的 `!echo -n "$VAR"` 提取变量名），**不落明文密钥** |
 
 **共同规则：**
@@ -328,7 +328,7 @@ python3 scripts/sync-pi-to-omp.py --replace     # 完全替换（删渠道/模�
 python3 scripts/sync-pi-to-zcode.py
 python3 scripts/sync-pi-to-qoder.py
 python3 scripts/sync-pi-to-codebuddy.py
-python3 scripts/sync-pi-to-dbx.py          # 写入 DBX ai_configs 表；加 --dry-run 只打印计划不写库
+uv run --with secretstorage --with cryptography python3 scripts/sync-pi-to-dbx.py   # 写入 DBX ai_configs 表 + connection_secrets（加密）；加 --dry-run 只打印计划不写库；写库前门禁预检拦截字符串数组 models
 python3 scripts/sync-pi-to-mimocode.py     # 两段流水线：pi → opencode → 覆盖 mimocode
 python3 scripts/sync-pi-to-atomcode.py     # TOML 文本级追加；ATOMCODE_CONFIG=<副本路径> 可试运行
 ```
@@ -338,7 +338,7 @@ python3 scripts/sync-pi-to-atomcode.py     # TOML 文本级追加；ATOMCODE_CON
 - **zcode**：JSON 结构化（`providerRules`/`providerOrder`/`providerModelRules` 联动删除与重建）；渠道按 `providerName` 规范化匹配 pi；新渠道 providerId 用 baseURL 域名主体（`api.ifm.ai`→`ifm`，`llm.asfd.cn`→`asfd`）
 - **qoder/qoder-cn**：JSON 结构化（`providers` 按 baseUrl 去尾斜杠匹配；新渠道 key=`qoder-custom-{UUID}`，模型条目含 `model`/`displayName`/`capabilities`）；`QODER_TEST` 指向测试副本目录（`:` 分隔）
 - **codebuddy**：扁平 `models[]` 按 `vendor`（渠道显示名）匹配；**agnes-com/sense-ai 的模型 id 加渠道前缀**（`agnes-com/`、`sense-ai/`）避免与 agnes/sense 的 id 冲突（vendor 分别用 `AgnesCom`/`Sense AI`）
-- **dbx**：`ai_configs` 表 0 行时直接跑 `sync-pi-to-dbx.py` 全量新建（每渠道一条配置）；替换前先备份 `dbx.db.bak-replace-*`
+- **dbx**：`ai_configs` 表 0 行时直接跑 `sync-pi-to-dbx.py` 全量新建（每渠道一条配置，apiKey 按迁移态写 connection_secrets 加密或 config_json 明文）；替换前先备份 `dbx.db.bak-replace-*`；**写库前 `dbx_secret.preflight_models()` 自动预检**——发现字符串数组 models 立即报错退出（避免写入后启动卡死），需先按 `references/dbx.md`「故障排查」修复历史数据
 - **通用**：替换前手动备份目标文件（`.bak-replace-YYYYMMDD-*`）；用副本先验证（渠道/模型数、无重复 id、字段完整、JSON/YAML 有效），确认后应用真实文件
 
 **mimocode 专用流水线（先 opencode 后覆盖，必须按序）**：mimocode 的 `provider` 与 opencode 同构，**不从 pi 直写**。目标是把 mimocode 的提供商**清空后用 opencode 的 `provider` 整块覆盖**（非合并）；**密钥写明文**（mimocode 不认 `{env:VAR}` 占位符，脚本自动解析环境变量实值）：
@@ -395,7 +395,7 @@ python3 scripts/sync-opencode-to-mimocode.py --dry-run
 | dsh | `apiKeyEnv` | 否 |
 | atomcode | `$VAR` | 否 |
 
-**写死明文的平台必须手动同步**（否则继续用旧密钥导致 401/403）：zcode（`config.access.apiKey`）、qoder / qoder-cn（`providers.{key}.apiKey`）、codebuddy（`models[].apiKey`）、dbx（`ai_configs.config_json.apiKey`）、mimocode（`provider.{key}.options.apiKey`）。
+**写死明文的平台必须手动同步**（否则继续用旧密钥导致 401/403）：zcode（`config.access.apiKey`）、qoder / qoder-cn（`providers.{key}.apiKey`）、codebuddy（`models[].apiKey`）、mimocode（`provider.{key}.options.apiKey`）。**dbx 特殊**：v0.6.50+ 迁移后密钥存 `connection_secrets`（加密），`config_json.apiKey` 是死字段——`update-channel-key.py --targets dbx` 自动按迁移态分支（已迁移写 connection_secrets 加密，未迁移写明文），详见 `references/dbx.md`「密钥存储机制」。
 
 **用技能自带脚本**（幂等、自动备份、断言校验、密钥不回显）：
 
@@ -410,7 +410,7 @@ python3 scripts/update-channel-key.py --channel moss --host mosi.cn --targets qo
 - 写前备份 `.bak-YYYYMMDD-HHMMSS`，写后断言「除 apiKey 外结构与备份完全一致」
 - 已是新值则不写文件（幂等）；目标条目是 `${VAR}` 变量引用时按其自身变量名解析为明文
 
-> **注意**：各 `sync-pi-to-*.py` 同步脚本也会更新 apiKey（zcode/qoder/codebuddy/dbx 均支持），但它们是**全量同步**（会一并处理模型条目），只想换密钥时用 `update-channel-key.py` 更精准。`sync-pi-to-codebuddy.py` 有断言「现有明文条目 apiKey 不得改动」，**轮换密钥不能靠它**，必须用 `update-channel-key.py`。
+> **注意**：各 `sync-pi-to-*.py` 同步脚本也会更新 apiKey（zcode/qoder/codebuddy/dbx 均支持；dbx 按迁移态写 connection_secrets 加密或 config_json 明文），但它们是**全量同步**（会一并处理模型条目），只想换密钥时用 `update-channel-key.py` 更精准。`sync-pi-to-codebuddy.py` 有断言「现有明文条目 apiKey 不得改动」，**轮换密钥不能靠它**，必须用 `update-channel-key.py`。
 
 ### 写入后校验
 
@@ -460,4 +460,4 @@ python3 scripts/verify_alignment.py --full   # 模型级校验扩展到全部渠
 - 写入明文密钥的配置文件（zcode/qoder/codebuddy/dbx/mimocode）切勿提交到版本库。
 - dsh / pi / opencode / omp / kilo CLI 只写密钥引用（环境变量名），明文另有存放——dsh 在 `$DSH_HOME/.credentials.yaml`，
   该文件含明文密钥，同样切勿提交或外发；patch 与 settings 文件本身不含明文，可正常入库。
-- **dbx 是 SQLite 数据库而非配置文件**：写库前先退出 DBX 应用（避免写锁与运行时覆盖）；写库前自动备份 `dbx.db.bak-YYYYMMDD`；数据目录定位（`DBX_DATA_DIR` 或平台默认路径）见 `references/dbx.md`；`is_default` 一律不改动，默认配置由用户在 DBX 设置中手动指定。
+- **dbx 是 SQLite 数据库而非配置文件**：写库前先退出 DBX 应用（避免写锁与运行时覆盖）；写库前自动备份 `dbx.db.bak-YYYYMMDD`；数据目录定位（`DBX_DATA_DIR` 或平台默认路径）见 `references/dbx.md`；`is_default` 一律不改动，默认配置由用户在 DBX 设置中手动指定。**密钥存储（v0.6.50+ secret-store-v1 迁移）**：`config_json.apiKey` 是死字段（迁移后恒空），真实密钥在 `connection_secrets.secret_enc`（AES-256-GCM 加密，keyring 密钥 `com.dbx.app.secret-store.v1`/`local-data-encryption-key`）；脚本用 `uv run --with secretstorage --with cryptography` 运行（依赖 secretstorage + cryptography）。**models 格式**：只接受 `[]` 或对象数组 `[{"name":...}]`，字符串数组是启动杀手（worker.log 告警 `expected struct AiModelListItem` → 启动门禁卡死）；写库前 `dbx_secret.preflight_models()` 预检拦截。**故障排查**：`tail ~/.local/share/com.dbx.app/database-backups/worker.log | grep -E "invalid ai_configs|expected struct|KEYRING"` 定位启动阻塞根因，详见 `references/dbx.md`「故障排查」。

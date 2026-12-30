@@ -2,14 +2,25 @@
 """pi → DBX (ai_configs 表) 全量同步（每渠道一条命名 AI 配置）。
 
 用法:
-    python3 scripts/sync-pi-to-dbx.py            # 实际写入
-    python3 scripts/sync-pi-to-dbx.py --dry-run  # 只打印计划，不写库
+    uv run --with secretstorage --with cryptography python3 scripts/sync-pi-to-dbx.py
+    uv run --with secretstorage --with cryptography python3 scripts/sync-pi-to-dbx.py --dry-run
 
 目标：DBX 桌面端数据目录下的 SQLite 库 `dbx.db` 的 `ai_configs` 表
 （表结构见 references/dbx.md；每条记录 = 一个命名 AI 配置，config_json 为 JSON 字符串）。
 
 数据目录优先级：DBX_DATA_DIR 环境变量 → ~/.local/share/com.dbx.app（Linux）→
 ~/Library/Application Support/com.dbx.app（macOS）→ %APPDATA%/com.dbx.app（Windows）。
+
+密钥存储（2026-12-31 实测确认，见 references/dbx.md「密钥存储机制」）：
+- DBX v0.6.50+ 的 secret-store-v1 迁移把 apiKey 从 `config_json.apiKey`（明文死字段）迁到
+  `connection_secrets.secret_enc`（AES-256-GCM 加密信封）。迁移后 config_json.apiKey 恒空。
+- 本脚本按 `data_migrations.secret-store-v1` 状态分支：
+  · 已迁移（succeeded）→ apiKey 写 `connection_secrets`（keyring 密钥加密），config_json.apiKey 置空
+  · 未迁移 → apiKey 写 `config_json.apiKey` 明文（兼容旧库，等 DBX 自行迁移）
+- 密钥来源（dbx_secret.read_key）：DBX_SECRET_KEY/DBX_SECRET_KEY_FILE 环境变量 →
+  Secret Service（com.dbx.app.secret-store.v1 / local-data-encryption-key）→ ~/.config/dbx/secret.key
+- 启动门禁预检：写库前扫描 ai_configs.models，发现字符串数组（DBX v0.6.86 AiModelListItem
+  反序列化失败 → 启动卡死）立即报错退出，不写入。
 
 规则：
 - **渠道匹配**：已有配置按 config_json.endpoint（baseUrl 去尾斜杠）优先匹配，其次 name（渠道显示名）匹配；
@@ -20,13 +31,9 @@
 - **model 列**：当前选中模型取同族最高版本（族键/版本号规则与其它 sync 脚本一致）
 - **apiStyle 映射**：pi `api` → DBX `apiStyle`（openai-completions→completions、
   openai-responses→responses、anthropic-messages→anthropic-messages；未知回退 completions）
-- **provider 映射**：pi `api` → DBX `provider`（openai-*→openai-compatible、anthropic-messages→anthropic-compatible）；
-  新版 DBX 新建默认为 openai-compatible，旧 custom 自动迁移
-- **apiKey**：写明文实值（env 解析，正则含数字）；已有记录的 endpoint/apiKey 一并更新为渠道实值
-- **config_json**：新建时按 DBX 完整字段结构初始化；已有记录只更新
-  model/apiKey/endpoint/apiStyle/provider/models 字段，其余字段（请求头/代理/推理强度/CLI 路径等）不动
-- **双写约束**：顶层列 `model`/`models` 与 `config_json.model`/`config_json.models` 必须一致；
-  写入时同步更新两处（models 列为 JSON 数组字符串）
+- **provider**：固定写 `custom`（2026-12-19 起，与用户手动新建格式一致）
+- **models**：固定写 `[]`（顶层列与 config_json.models 双写一致；pi 模型清单不落入该字段，
+  DBX 侧模型列表由用户在界面手动添加）
 - **is_default**：不改动已有值；新建记录写 0（用户可在 DBX 设置中手动指定默认）
 幂等可重复执行；写库前备份（.bak-YYYYMMDD）并断言校验；密钥不回显。
 """
@@ -36,6 +43,7 @@ sys.dont_write_bytecode = True  # 不生成 __pycache__
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pi_cache
 import fetch_free
+import dbx_secret
 
 DRY_RUN = '--dry-run' in sys.argv
 
@@ -66,8 +74,6 @@ API_STYLE = {
     'openai-responses': 'responses',
     'anthropic-messages': 'anthropic-messages',
 }
-# 2026-12-19 起 provider 统一写 'custom'（与用户新建配置格式对齐），不再按 pi api 映射
-PROVIDER_MAP = {}
 # 新建记录时 config_json 的固定/兜底字段（与 DBX 现有条目结构一致，见 references/dbx.md）
 CLI_KEYS = ('codex', 'claudeCode', 'piAgent', 'opencode', 'cursor', 'grok',
             'codebuddy', 'qoder')
@@ -105,50 +111,21 @@ def env_val_of(pdata):
     return os.environ[m.group(1)] if (m and os.environ.get(m.group(1))) else ''
 
 
-def provider_of(api):
-    """DBX provider 统一写 'custom'（2026-12-19 起，不按 pi api 映射）"""
-    return 'custom'
-
-
 def free_only(mid):
     return ':free' in mid or '-free' in mid or '/free' in mid
 
-def to_model_objs(pdata, ids):
-    """一律返回 []：DBX 的 ai_configs.models 固定写空数组（2026-12-19 与用户对齐的格式）。
-    pi 的模型清单不落入该字段；选中模型仍写 model 列。"""
-    return []
 
-
-def to_model_objs_from_items(items):
-    """一律返回 []：同 to_model_objs，DBX models 固定空数组"""
-    return []
-
-
-def ids_from_models(models):
-    """兼容读取：models 可能是 ['a','b'] 或 [{'id':'a'}]，统一提取 id 集合"""
-    out = set()
-    for m in (models or []):
-        if isinstance(m, dict):
-            if m.get("id"):
-                out.add(m["id"])
-        elif isinstance(m, str):
-            out.add(m)
-    return out
-
-
-def new_config_json(pdata, items):
-    """按 DBX 现有条目结构初始化 config_json（新版 provider + 双写就绪；best 取 pi 原序首族）"""
+def new_config_json(pdata):
+    """按 DBX 现有条目结构初始化 config_json（provider=custom；apiKey 置空——密钥走 connection_secrets）。
+    best 取 pi 原序首族。"""
     style = API_STYLE.get(pdata.get('api', ''), 'completions')
-    prov = provider_of(pdata.get('api', ''))
-    raw_ids = [i['id'] for i in items]
-    sorted_ids = sorted(raw_ids)
     cfg = {
-        'provider': prov,
-        'apiKey': env_val_of(pdata),
+        'provider': 'custom',
+        'apiKey': '',  # 迁移后恒空；密钥写 connection_secrets（见 sync 主逻辑）
         'authMethod': 'bearer',
         'endpoint': (pdata.get('baseUrl') or '').rstrip('/'),
-        'model': best_in_family(raw_ids),
-        'models': to_model_objs(pdata, sorted_ids),
+        'model': '',  # 由 sync 主逻辑按 best_in_family 填充
+        'models': [],  # 固定 []（双写顶层列）
         'apiStyle': style,
         'customHeaders': {},
         'proxyEnabled': False,
@@ -167,9 +144,23 @@ def new_config_json(pdata, items):
 
 
 def sync(db_path, pi):
-    """对 dbx.db 执行同步（幂等；备份+断言校验；双写顶层列）"""
+    """对 dbx.db 执行同步（幂等；备份+断言校验；双写顶层列；apiKey 按迁移态分支）"""
     out = []
     con = sqlite3.connect(db_path)
+
+    # 启动门禁预检：发现字符串数组 models 立即报错退出（避免写入后启动卡死）
+    dbx_secret.preflight_models(con)
+
+    # 密钥与迁移状态（写入 connection_secrets 需要 keyring 密钥）
+    migrated = dbx_secret.secret_migrated(con)
+    secret_key = None
+    if migrated:
+        try:
+            secret_key = dbx_secret.require_key()
+        except RuntimeError as e:
+            out.append(f'警告：{e}（已迁移库无法写 connection_secrets，本次只同步非密钥字段）')
+            migrated = False  # 降级为明文路径（但 config_json.apiKey 已废弃，仅保 endpoint/model 等）
+
     rows = con.execute('SELECT id, name, model, models, config_json, is_default FROM ai_configs').fetchall()
     # 索引：name → row；endpoint（config_json）→ row
     by_name = {norm(r[1]): r for r in rows}
@@ -217,22 +208,32 @@ def sync(db_path, pi):
             row = by_name.get(norm(cname))
             how = 'name'
         raw_ids = [i['id'] for i in src_models]
-        sorted_ids = sorted(raw_ids)
         best = best_in_family(raw_ids)
         env_val = env_val_of(pdata)
+
         if row is None:
             # 约束：不得主动添加 opencode/openrouter 渠道（用户显式声明除外）
             if pi_cache.no_auto_add(pname):
                 out.append(f'跳过 {pname}: 禁止自动新建渠道（opencode/openrouter 需显式声明）')
                 continue
             rid = str(uuid.uuid4())
-            cfg = new_config_json(pdata, src_models)
-            # new_config_json 已填好 models/model，无需二次覆盖
-            out.append(f'{pname}: 新建配置 {cname}（{len(raw_ids)} 模型，model={cfg["model"]} provider={cfg["provider"]}）')
+            cfg = new_config_json(pdata)
+            cfg['model'] = best
+            # apiKey：迁移态写 connection_secrets，config_json.apiKey 保持 ''
+            if migrated and env_val:
+                dbx_secret.upsert_ai_secret(con, secret_key, rid, env_val)
+                key_note = 'connection_secrets（加密）'
+            elif not migrated and env_val:
+                cfg['apiKey'] = env_val  # 未迁移库：明文写 config_json（等 DBX 自行迁移）
+                key_note = 'config_json.apiKey（明文，待迁移）'
+            else:
+                key_note = '无密钥（env 未设置）'
+            out.append(f'{pname}: 新建配置 {cname}（{len(raw_ids)} 模型，model={cfg["model"]} provider=custom apiKey→{key_note}）')
             if not DRY_RUN:
                 con.execute('INSERT INTO ai_configs (id, name, model, models, config_json, is_default) '
                             'VALUES (?, ?, ?, ?, ?, 0)',
-                            (rid, cname, cfg['model'], json.dumps(cfg['models'], ensure_ascii=False), json.dumps(cfg, ensure_ascii=False)))
+                            (rid, cname, cfg['model'], json.dumps(cfg['models'], ensure_ascii=False),
+                             json.dumps(cfg, ensure_ascii=False)))
         else:
             rid, old_name, old_model_col, old_models_col, old_cfg_json, old_default = row
             cfg = json.loads(old_cfg_json)
@@ -240,31 +241,34 @@ def sync(db_path, pi):
             if cfg.get('endpoint') != burl:
                 cfg['endpoint'] = burl
                 changed.append('endpoint')
-            # apiKey 已迁移至 connection_secrets（secret-store-v1），ai_configs.apiKey 保持 '' 为正常
-            # 若迁移已完成，跳过 ai_configs 明文比对，避免每次“需迁移”循环
-            try:
-                secret_migrated = con.execute("SELECT state FROM data_migrations WHERE migration_id='secret-store-v1'").fetchone()
-                is_migrated = secret_migrated and secret_migrated[0] == 'succeeded'
-            except sqlite3.OperationalError:
-                is_migrated = False
-            if not is_migrated:
+            # apiKey：迁移态写 connection_secrets（不碰 config_json.apiKey）；未迁移态写明文
+            if migrated:
+                if env_val:
+                    existing = dbx_secret.read_ai_secret(con, secret_key, rid)
+                    if existing != env_val:
+                        dbx_secret.upsert_ai_secret(con, secret_key, rid, env_val)
+                        changed.append('apiKey→connection_secrets')
+                # 迁移后 config_json.apiKey 应为 ''；若非空则清理（死字段）
+                if cfg.get('apiKey'):
+                    cfg['apiKey'] = ''
+                    changed.append('apiKey 置空（死字段清理）')
+            else:
                 if env_val and cfg.get('apiKey') != env_val:
                     cfg['apiKey'] = env_val
-                    changed.append('apiKey')
+                    changed.append('apiKey（明文，待迁移）')
             style = API_STYLE.get(pdata.get('api', ''), 'completions')
             if cfg.get('apiStyle') != style:
                 cfg['apiStyle'] = style
                 changed.append('apiStyle')
-            # 2026-12-19 起 provider 统一为 'custom'；已有记录的其它值一并纠正
-            expected_prov = provider_of(pdata.get('api', ''))
-            if cfg.get('provider') != expected_prov:
-                cfg['provider'] = expected_prov
-                changed.append(f'provider→{expected_prov}')
-            # 2026-12-19 起 ai_configs.models 固定写 []（与用户新建配置格式对齐），pi 模型清单不再写入该字段
+            # provider 统一为 'custom'；已有记录的其它值一并纠正
+            if cfg.get('provider') != 'custom':
+                cfg['provider'] = 'custom'
+                changed.append('provider→custom')
+            # models 固定写 []（与用户新建配置格式对齐），pi 模型清单不写入该字段
             if cfg.get('models') != []:
                 cfg['models'] = []
                 changed.append('models 置空 []（固定格式）')
-            # 若 config_json.models 已变更，下方统一写回顶层列
+            # model 列：同族最高版本（仅当 best 在当前清单中或当前为空时更新）
             if cfg.get('model') != best and (not cfg.get('model') or best in raw_ids):
                 out.append(f'{pname}: model {cfg.get("model") or "(空)"} → {best}（{fam_key(best)} 族最高版本）'
                            if best else f'{pname}: model 保持 {cfg.get("model")}')
@@ -273,22 +277,21 @@ def sync(db_path, pi):
             if old_name != cname:
                 out.append(f'{pname}: 配置名 {old_name} → {cname}')
                 changed.append('name')
-            # 双写一致性：即使 models 未新增，若顶层列与 config_json 不一致也需修复
+            # 双写一致性：顶层列与 config_json 不一致时修复（models 列格式/值）
             try:
                 old_models_list = json.loads(old_models_col) if old_models_col else []
             except (json.JSONDecodeError, TypeError):
                 old_models_list = []
-            old_ids = ids_from_models(old_models_list)
-            new_ids = ids_from_models(cfg.get('models'))
-            top_needs_fix = (old_model_col != cfg.get('model') or old_ids != new_ids or (old_models_list and isinstance(old_models_list[0], str)))
-            if top_needs_fix and 'model' not in changed and 'models' not in ''.join(changed) and '迁移' not in ''.join(changed):
+            top_needs_fix = (old_model_col != cfg.get('model') or old_models_list != cfg.get('models'))
+            if top_needs_fix:
                 changed.append('双写修复(顶层列)')
             out.append(f'{pname}: 更新 {old_name}（{how} 匹配，{"；".join(changed) if changed else "无变更"}）')
             if not DRY_RUN and changed:
                 if old_name != cname:
                     con.execute('UPDATE ai_configs SET name=? WHERE id=?', (cname, rid))
                 con.execute('UPDATE ai_configs SET model=?, models=?, config_json=? WHERE id=?',
-                            (cfg.get('model', ''), json.dumps(cfg.get('models', []), ensure_ascii=False), json.dumps(cfg, ensure_ascii=False), rid))
+                            (cfg.get('model', ''), json.dumps(cfg.get('models', []), ensure_ascii=False),
+                             json.dumps(cfg, ensure_ascii=False), rid))
 
     if DRY_RUN:
         con.close()
@@ -297,15 +300,13 @@ def sync(db_path, pi):
         return
 
     con.commit()
-    # 断言仅适用于非清库场景：若本次是清库后首次写入（旧id全不在新库），跳过“被删除”断言
-    # 清库场景下旧id全换新，bmap<=cmap 必然失败，但数据本身正确（13行新建）
+    # 断言：行数只增不减、已有行 id/is_default 不变（清库重建 0 交集时跳过）
     try:
         bak = sqlite3.connect(db_path + '.bak-' + stamp)
         brows = bak.execute('SELECT id, name, is_default FROM ai_configs').fetchall()
         crows = con.execute('SELECT id, name, is_default FROM ai_configs').fetchall()
         bmap = {r[0]: r for r in brows}
         cmap = {r[0]: r for r in crows}
-        # 仅当旧库非空且有交集时才校验“未删除”；清库重建（0交集）跳过
         if bmap and set(bmap) & set(cmap):
             assert set(bmap) <= set(cmap), '已有 ai_configs 行被删除'
             for rid, r in bmap.items():
@@ -315,8 +316,9 @@ def sync(db_path, pi):
     except sqlite3.OperationalError:
         pass
     con.close()
-    print(f'== {db_path}: 校验通过（仅新增行 / model+apiKey+endpoint+apiStyle+provider+models 双写变更；密钥不回显）')
+    print(f'== {db_path}: 校验通过（仅新增行 / model+endpoint+apiStyle+provider+models 双写变更；apiKey 按迁移态 {"connection_secrets 加密" if migrated else "config_json 明文"}；密钥不回显）')
     print('\n'.join(out))
+
 
 def main():
     if not DBX_DATA_DIR:
