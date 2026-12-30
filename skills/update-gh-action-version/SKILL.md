@@ -1,10 +1,10 @@
 ---
 name: update-gh-action-version
-description: 自动更新 GitHub Actions 工作流文件中使用的 Action 版本。使用场景：用户需要更新 GitHub Actions workflow 文件中的 action 版本，或者要求升级到最新版本。
-compatibility: Requires curl, sed, and access to the GitHub API. Optionally set GITHUB_TOKEN to avoid rate limits
+description: 自动更新 GitHub Actions 工作流文件中使用的 Action 版本，替换为具体的版本 tag（仓库无任何 tag 时使用最新 commit id）。使用场景：用户需要更新 GitHub Actions workflow 文件中的 action 版本，或者要求升级到最新版本。
+compatibility: Requires curl, GNU sed, GNU sort, and access to the GitHub API. Optionally set GITHUB_TOKEN to avoid rate limits
 allowed-tools: Bash(scripts/update_action.sh:*)
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Update GitHub Actions Versions
@@ -47,6 +47,9 @@ When `GITHUB_TOKEN` is set, the script sends it as a `Bearer` token in the `Auth
 ## How it works
 
 1. Finds all `.yml`/`.yaml` files in the target directory
-2. Queries the GitHub API for the latest release tag of each Action
-3. Extracts the major version (e.g., `v4.1.0` → `v4`)
-4. Uses `sed` to replace version references in the workflow files
+2. Queries the GitHub API to resolve each Action's latest version, in order:
+   - The latest release tag (e.g. `v4.2.2`)
+   - If the repository has no release: the newest tag (version-sorted)
+   - If the repository has no tag at all: the latest commit SHA (full 40 characters)
+3. Uses `sed` to replace version references with the exact tag or commit SHA
+4. Existing full commit SHA references and branch references (e.g. `@main`) are left untouched
