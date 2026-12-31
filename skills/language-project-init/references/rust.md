@@ -136,6 +136,59 @@ hooks = [
 - cargo 钩子均为 `language = "system"`、`pass_filenames = false`，分别执行测试、clippy 严格检查、格式化、文档构建与发布预检。
 - 已有 `prek.toml` 时仅补缺失钩子，保留现有配置。
 
+## .gitignore 配置（Rust）
+
+Rust 项目的仓库根 `.gitignore` 须包含以下基础忽略条目（参考 `mirgit` 与 `unidns` 项目）：
+
+```gitignore
+/target
+/.env
+/data
+/site
+__pycache__/
+*.py[cod]
+.venv/
+```
+
+- `/target`：Rust 构建产物目录。
+- `/.env`：本地开发环境变量文件（由 direnv 配置加载）。
+- `/data`、`/site`：运行时数据与文档站构建产物目录。
+- `__pycache__/`、`*.py[cod]`、`.venv/`：辅助脚本的 Python 缓存与虚拟环境。
+
+若项目包含前端，按需补充（参考 `mirgit`）：
+
+```gitignore
+**/node_modules/
+**/dist/
+frontend/.astro/
+```
+
+已有 `.gitignore` 仅追加缺失条目，不删除、不重排原有规则。
+
+## justfile 任务（Rust）
+
+Rust 项目的 `justfile` 在通用基础模板之外，须提供与 `prek.toml` 钩子对齐的本地任务：
+
+```just
+# 默认：列出全部任务
+default:
+    @just --list
+
+# 自动修复 Rust 代码格式
+fmt:
+    cargo fmt --all
+
+# 全量检查：格式检查 + clippy + 测试
+check:
+    cargo fmt --all -- --check
+    cargo clippy --all-targets -- -D warnings
+    cargo test
+```
+
+- workspace 项目可在对应命令加 `--workspace`（如 `cargo clippy --workspace --all-targets -- -D warnings`）。
+- `check` 覆盖通用模板中的 `check`，不重复定义两个 `check` 任务；`prek.toml` 中的 `cargo-test` / `cargo-clippy` / `cargo-fmt` 保持一致。
+- 已有 `justfile` 时仅补缺失任务，保留已有任务与注释。
+
 ## 非桌面项目
 
 普通命令行工具或库若明确不需要 deb/rpm 发布，不强制添加 `[package.metadata.deb]` 与 `[package.metadata.generate-rpm]`；用户要求发布桌面安装包时再补充。
@@ -152,3 +205,5 @@ hooks = [
 6. 若采用 `/opt/<app>` 布局且需要卸载清理，是否设置 `maintainer-scripts = "assets/debian"` 并提供对应脚本。
 7. 写入时是否保留原有 `[dependencies]`、自定义段与注释。
 8. 仓库根目录是否存在 `prek.toml`，是否包含通用 `builtin` 钩子、Rust 本地 cargo 钩子及按需的 shellcheck 钩子；现有额外钩子是否保留。
+9. 仓库根目录 `.gitignore` 是否包含 `/target`、`/.env`、`/data`、`/site`、`__pycache__/`、`*.py[cod]`、`.venv/`；前端项目按需条目是否补充；已有规则是否保留。
+10. 仓库根目录 `justfile` 是否包含 `default`、`fmt`、`check` 任务且 `check` 与 `prek.toml` 的 cargo 钩子一致；已有任务是否保留。
