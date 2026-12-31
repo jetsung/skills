@@ -14,6 +14,7 @@
   - [incremental-translate](#incremental-translate)
   - [incremental-translation](#incremental-translation)
   - [just](#just)
+  - [language-project-init](#language-project-init)
   - [model-channel-sync](#model-channel-sync)
   - [model-update](#model-update)
   - [navi](#navi)
@@ -203,6 +204,23 @@ cat article.md | uv run --script skills/flarum-publish/scripts/publish.py "标�
 - 不绑定特定项目，通过环境变量适配任意文档仓库，同一 skill 可复用于多个项目
 - 一键完成「拉取上游 → 清理已删除文档 → 识别新增/修改文件 → 增量翻译」
 - 翻译环节可配合 `incremental-translate` skill 进一步节省 token
+
+---
+
+### language-project-init
+
+> 按编程语言规范初始化或检查项目清单文件：首版覆盖 Rust 项目 `Cargo.toml` 必备元数据字段，以及桌面环境 deb/rpm 打包配置。
+
+- **触发场景**：初始化 Rust 项目、新建项目并配置 `Cargo.toml`、检查项目清单规范、补全 `Cargo.toml` 元数据、添加 deb/rpm 打包配置
+- **路径**：`skills/language-project-init/`
+- **依赖**：无外部依赖（纯指令型 skill）
+
+**特性：**
+
+- `SKILL.md` 承载语言识别、只读检查、信息确认与最小化补全流程，按语言索引 `references/`
+- `references/rust.md` 定义 `[package]` 十个必备字段与完整示例（需替换为真实项目信息）
+- 桌面项目提供 `[package.metadata.deb]` 与 `[package.metadata.generate-rpm]` 的 `/usr/bin` 与 `/opt/<app>` 两种布局示例，含 `maintainer-scripts`、desktop 文件与 hicolor 图标约定
+- 支持后续按“新增 `references/<语言>.md` + 登记索引”的方式扩展新语言
 
 ---
 
