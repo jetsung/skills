@@ -211,7 +211,7 @@ cat article.md | uv run --script skills/flarum-publish/scripts/publish.py "标�
 
 > 按编程语言规范初始化或检查项目清单文件：首版覆盖 Rust 项目 `Cargo.toml` 必备元数据字段，以及桌面环境 deb/rpm 打包配置。
 
-- **触发场景**：初始化 Rust 项目、新建项目并配置 `Cargo.toml`、检查项目清单规范、补全 `Cargo.toml` 元数据、添加 deb/rpm 打包配置
+- **触发场景**：初始化 Rust 项目、新建项目并配置 `Cargo.toml`、检查项目清单规范、补全 `Cargo.toml` 元数据、添加 deb/rpm 打包配置、添加/检查 `prek.toml`
 - **路径**：`skills/language-project-init/`
 - **依赖**：无外部依赖（纯指令型 skill）
 
@@ -220,6 +220,7 @@ cat article.md | uv run --script skills/flarum-publish/scripts/publish.py "标�
 - `SKILL.md` 承载语言识别、只读检查、信息确认与最小化补全流程，按语言索引 `references/`
 - `references/rust.md` 定义 `[package]` 十个必备字段与完整示例（需替换为真实项目信息）
 - 桌面项目提供 `[package.metadata.deb]` 与 `[package.metadata.generate-rpm]` 的 `/usr/bin` 与 `/opt/<app>` 两种布局示例，含 `maintainer-scripts`、desktop 文件与 hicolor 图标约定
+- 所有项目要求仓库根目录包含 `prek.toml`（pre-commit 替代工具），统一 `builtin` 通用钩子；Rust 参考提供 shellcheck 与本地 cargo 钩子完整示例
 - 支持后续按“新增 `references/<语言>.md` + 登记索引”的方式扩展新语言
 
 ---

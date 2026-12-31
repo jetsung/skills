@@ -94,6 +94,48 @@ assets = [
 - desktop 文件安装到 `/usr/share/applications/`，SVG 图标安装到 `/usr/share/icons/hicolor/scalable/apps/`，位图图标按尺寸安装在 `/usr/share/icons/hicolor/<尺寸>x<尺寸>/apps/`。
 - deb 与 rpm 的 `assets` 必须覆盖同一组文件（可执行文件、desktop 文件、图标），保持两种包内容一致。
 
+## prek.toml 配置（Rust）
+
+Rust 项目须包含上述通用 `builtin` 钩子，并追加 shellcheck（存在 shell 脚本时）与本地 cargo 钩子。参考配置（来自 `quota-watch/prek.toml`）：
+
+```toml
+[[repos]]
+repo = "builtin"
+hooks = [
+  { id = "trailing-whitespace" },
+  { id = "end-of-file-fixer" },
+  { id = "check-added-large-files" },
+  { id = "check-merge-conflict" },
+  { id = "check-toml" },
+  { id = "check-yaml" },
+  { id = "check-json" },
+  { id = "mixed-line-ending" },
+  { id = "check-case-conflict" },
+  { id = "detect-private-key" },
+]
+
+[[repos]]
+repo = "https://github.com/koalaman/shellcheck-precommit"
+rev = "v0.11.0"
+hooks = [
+  { id = "shellcheck" },
+]
+
+[[repos]]
+repo = "local"
+hooks = [
+    { id = "cargo-test", name = "cargo test", entry = "cargo test", language = "system", pass_filenames = false },
+    { id = "cargo-clippy", name = "cargo clippy", entry = "cargo clippy --all-targets -- -D warnings", language = "system", pass_filenames = false },
+    { id = "cargo-fmt", name = "cargo fmt", entry = "cargo fmt", language = "system", pass_filenames = false },
+    { id = "cargo-doc", name = "cargo doc", entry = "cargo doc --no-deps", language = "system", pass_filenames = false },
+    { id = "cargo-publish", name = "cargo publish", entry = "cargo publish --dry-run --registry crates-io --allow-dirty", language = "system", pass_filenames = false },
+]
+```
+
+- 项目不含 shell 脚本时可省略 shellcheck 仓库。
+- cargo 钩子均为 `language = "system"`、`pass_filenames = false`，分别执行测试、clippy 严格检查、格式化、文档构建与发布预检。
+- 已有 `prek.toml` 时仅补缺失钩子，保留现有配置。
+
 ## 非桌面项目
 
 普通命令行工具或库若明确不需要 deb/rpm 发布，不强制添加 `[package.metadata.deb]` 与 `[package.metadata.generate-rpm]`；用户要求发布桌面安装包时再补充。
@@ -109,3 +151,4 @@ assets = [
 5. 可执行文件权限是否为 `755`，desktop 与图标是否为 `644`；desktop 路径是否在 `usr/share/applications/`，图标是否在 `usr/share/icons/hicolor/` 对应目录。
 6. 若采用 `/opt/<app>` 布局且需要卸载清理，是否设置 `maintainer-scripts = "assets/debian"` 并提供对应脚本。
 7. 写入时是否保留原有 `[dependencies]`、自定义段与注释。
+8. 仓库根目录是否存在 `prek.toml`，是否包含通用 `builtin` 钩子、Rust 本地 cargo 钩子及按需的 shellcheck 钩子；现有额外钩子是否保留。
