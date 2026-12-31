@@ -14,6 +14,7 @@
   - [incremental-translate](#incremental-translate)
   - [incremental-translation](#incremental-translation)
   - [just](#just)
+  - [komodo](#komodo)
   - [language-project-init](#language-project-init)
   - [model-channel-sync](#model-channel-sync)
   - [model-update](#model-update)
@@ -326,6 +327,58 @@ just --fmt
 python3 skills/just/scripts/update.py --check
 python3 skills/just/scripts/update.py
 ```
+
+---
+
+### komodo
+
+> 通过已安装的 `km`（Komodo CLI）管理 Komodo 平台：资源查询、部署与生命周期操作、构建/仓库/Procedure/Action/Sync 执行、配置更新、容器与终端、数据库与密钥工具，以及 OpenAPI 兜底。
+
+- **触发场景**：Komodo 平台管理、`km` 命令、查看/部署/重启 stack 或 deployment、查看服务器与容器、更新资源配置与变量、运行 procedure/action、数据库备份、连接服务器或容器终端
+- **路径**：`skills/komodo/`
+- **依赖**：`km`（komodo-cli 2.4.x，可用 `curl -L fx4.cn/komo | bash` 安装）；可用的 Komodo Core 凭据（环境变量 `KOMODO_CLI_HOST`、`KOMODO_CLI_KEY`、`KOMODO_CLI_SECRET`，或 `komodo.cli.toml` profile）；交互终端需要 TTY
+
+**特性：**
+
+- `SKILL.md` 精简主流程 + 按需加载 `references/`（cli / resources / config-and-auth / api-fallback）
+- 以 `km` 为优先入口，覆盖查询过滤、execute 全量操作与批量变体、serde_qs 配置更新、容器/终端、database/key/encryption-key/create 工具
+- `km` 未覆盖的 variables/users/tags/alerts 等提供 Core HTTP API 兜底与端点目录（依据 OpenAPI 2.4.0 与 Rust 实体定义）
+- 安全分级（只读/状态变更/破坏性）、Passing Secrets（stdin/`file:`）与凭据脱敏规则
+
+**用法：**
+
+```bash
+# 安装 km 并配置环境变量（必需）
+curl -L fx4.cn/komo | bash
+export KOMODO_CLI_HOST=https://komodo.example.com
+export KOMODO_CLI_KEY=K-xxxx
+export KOMODO_CLI_SECRET=S-xxxx
+
+km ls stacks -d
+km x deploy-stack my-stack
+km update stack my-stack "auto_pull=true&branch=main"
+km inspect my-container -s prod-1 -u
+```
+
+**示例教程：拉取最新镜像并重新部署服务**
+
+```bash
+# 1. 查看 Komodo 服务列表，确认目标 stack（示例：mirgit）
+km ls stacks
+km ls stacks --name mirgit --format json
+
+# 2. 拉取 mirgit stack 的最新镜像（docker compose pull）
+km execute -y pull-stack mirgit
+
+# 3. 重新部署服务（用新镜像重建容器）
+km execute -y deploy-stack mirgit
+
+# 4. 验证状态
+km ls stacks --name mirgit
+km container --container mirgit
+```
+
+> 以上命令均需先配置 `KOMODO_CLI_HOST`、`KOMODO_CLI_KEY`、`KOMODO_CLI_SECRET`；如已安装 `km` 可直接执行。
 
 ---
 
