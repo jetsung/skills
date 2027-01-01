@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev*]
+  pull_request:
+
+jobs:
+  lint:
+    name: 格式与静态检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: 同步依赖
+        run: uv sync --frozen
+
+      - name: 检查 lint
+        run: uv run ruff check . --no-fix
+
+      - name: 检查格式
+        run: uv run ruff format --check .
+
+  test:
+    name: 全量测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: 同步依赖
+        run: uv sync --frozen
+
+      - name: 运行全部测试
+        run: uv run pytest

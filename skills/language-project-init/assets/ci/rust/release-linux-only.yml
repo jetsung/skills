@@ -1,0 +1,149 @@
+# 单平台 Rust 发布模板（仅 Linux x86_64）：适合只面向 Linux 服务器/单平台交付的 CLI/服务。
+# 不需要 macOS / Windows / arm64 矩阵时使用本模板；需要多平台时改用 release.yml 或 release-matrix.yml。
+#
+# 使用前替换：
+#   APP — 包名/二进制名（cargo -p 的包名与产物名）；README/docs 中原样替换为真实名称。
+# 可选：需要 deb/rpm 时按注释安装 cargo-deb / cargo-generate-rpm 并取消对应步骤（Cargo.toml 需包含打包元数据）。
+name: Build Release
+
+on:
+  push:
+    tags:
+      # 正式版 vX.Y.Z；排除预发布后缀
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+      - '!v[0-9]*.[0-9]*.[0-9]*-*'
+      - 'v[0-9]*.[0-9]*.[0-9]*-beta*'
+      - 'v[0-9]*.[0-9]*.[0-9]*-rc*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: '要补发资产的已有 tag（如 v1.0.0），留空则使用当前引用'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# 发布不可逆：同一 tag 重复推送不取消进行中的构建
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RELEASE_DIR: dist
+  RUSTFLAGS: -C strip=symbols
+
+jobs:
+  extract-version:
+    name: 解析版本号
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.ver.outputs.TAG }}
+      version: ${{ steps.ver.outputs.VERSION }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Extract tag and version
+        id: ver
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+        run: |
+          tag="$INPUT_TAG"
+          [[ -z "$tag" && "$GITHUB_REF" == refs/tags/* ]] && tag="${GITHUB_REF#refs/tags/}"
+          if [[ -n "$tag" && ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)[0-9A-Za-z.+-]*)?$ ]]; then
+            echo "::error::不符合 vX.Y.Z / vX.Y.Z-beta* / vX.Y.Z-rc* 的 tag：$tag"
+            exit 1
+          fi
+          if [[ -n "$tag" ]]; then
+            version="${tag#v}"
+          else
+            version="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -1)"
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.+-]+)?$ ]]; then
+            echo "::error::解析出的版本号非法：$version"
+            exit 1
+          fi
+          echo "TAG=$tag" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_OUTPUT"
+
+  build-linux:
+    name: Linux x86_64
+    needs: [extract-version]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.extract-version.outputs.version }}
+      TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.extract-version.outputs.tag || github.sha }}
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-x86_64
+
+      # 可选：按项目需要安装系统依赖（OpenSSL、GUI 库等）
+      # - name: 安装系统依赖
+      #   run: |
+      #     sudo apt-get update
+      #     sudo apt-get install -y pkg-config libssl-dev
+
+      - name: 构建
+        run: cargo build --locked --release -p APP --target "$TARGET"
+
+      - name: 打包产物
+        run: |
+          mkdir -p "$RELEASE_DIR"
+          tar -cJf "$RELEASE_DIR/APP-v$VERSION-$TARGET.tar.xz" \
+            -C "target/$TARGET/release" APP
+
+      # 可选：需要 deb/rpm 时启用（Cargo.toml 需包含 [package.metadata.deb] / [package.metadata.generate-rpm]）
+      #     - name: 打包 deb/rpm
+      #       run: |
+      #         cargo install cargo-deb cargo-generate-rpm
+      #         cargo deb --target "$TARGET" --no-build --no-strip
+      #         mv "target/$TARGET/debian/"*.deb "$RELEASE_DIR"/
+      #         cargo generate-rpm --target "$TARGET"
+      #         mv "target/$TARGET/generate-rpm/"*.rpm "$RELEASE_DIR"/
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-linux-x86_64
+          path: ${{ env.RELEASE_DIR }}/*
+          retention-days: 1
+
+  create-release:
+    name: 发布 GitHub Release
+    needs: [extract-version, build-linux]
+    if: ${{ always() && needs.extract-version.outputs.tag != '' && !cancelled() && needs.build-linux.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: all-dist/
+          pattern: packages-*
+          merge-multiple: true
+
+      - name: Generate checksums
+        working-directory: all-dist
+        run: sha256sum ./* | sort -k2 > SHA256SUMS.txt
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.extract-version.outputs.tag }}
+          files: all-dist/*
+          generate_release_notes: true
+          prerelease: ${{ contains(needs.extract-version.outputs.tag, '-beta') || contains(needs.extract-version.outputs.tag, '-rc') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

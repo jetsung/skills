@@ -1,0 +1,113 @@
+name: CI Integration (Dialect Equivalence)
+
+# 多方言等价性集成测试：同一套测试用例在 SQLite / MySQL / PostgreSQL 上各跑一遍，
+# 验证持久层行为在三种方言间不分叉。适用于 sea-orm 等多方言 ORM 项目。
+#
+# 占位符（直接替换为项目真实信息）：
+#   APP — 集成测试所属的包名（cargo -p 的包名，如 acmecast-server）。
+#   注意：APP 必须替换为真实包名（可用 cargo metadata --no-deps 确认），
+#   不要想当然使用仓库名；workspace 中 crate 名可能与仓库名不同。
+#
+# 按需修改：
+#   --test dialect_equivalence 是方言等价性测试文件名，按项目实际的集成测试文件改名。
+#   env 变量名 ACMECAST_TEST_MYSQL_URL / ACMECAST_TEST_POSTGRES_URL 是测试代码读取
+#   的连接串变量名，按项目实际命名调整；service container 的密码与库名（acmecast）
+#   与连接串自洽，仅是字面值，按需改。
+#   service container 的镜像版本（mysql:8.4 / postgres:16）按项目支持的最低版本选择。
+#
+# 依赖：本工作流的三个 job 均 needs: [build]，与基础 CI（ci.yml）配合使用，
+# build job 由 ci.yml 提供。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # 三方言集成测试：MySQL 与 PostgreSQL 由 service container 提供，
+  # SQLite 使用临时文件。三者共用同一套测试用例以验证行为等价。
+  integration-sqlite:
+    name: 集成测试（SQLite）
+    runs-on: ubuntu-latest
+    needs: [build]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 运行集成测试（SQLite 内存，测试自行建库）
+        run: cargo test --workspace
+
+  integration-mysql:
+    name: 集成测试（MySQL）
+    runs-on: ubuntu-latest
+    needs: [build]
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: acmecast
+          MYSQL_DATABASE: acmecast
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 运行方言等价性套件（MySQL 直连）
+        env:
+          ACMECAST_TEST_MYSQL_URL: "mysql://root:acmecast@127.0.0.1:3306/acmecast"
+        run: |
+          set -o pipefail
+          cargo test -p APP --test dialect_equivalence -- mysql_ 2>&1 | tee mysql-test.log
+
+      # 失败时把完整测试日志存为 artifact：Actions 页的原始日志下载需要登录，
+      # artifact 对公共仓库匿名可下，便于离线复盘 MySQL 直连的方言分叉。
+      - name: 上传 MySQL 测试日志（失败时）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mysql-test-log
+          path: mysql-test.log
+
+  integration-postgres:
+    name: 集成测试（PostgreSQL）
+    runs-on: ubuntu-latest
+    needs: [build]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: acmecast
+          POSTGRES_DB: acmecast
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 运行方言等价性套件（PostgreSQL 直连）
+        env:
+          ACMECAST_TEST_POSTGRES_URL: "postgres://postgres:acmecast@127.0.0.1:5432/acmecast"
+        run: cargo test -p APP --test dialect_equivalence -- postgres_

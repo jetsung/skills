@@ -1,0 +1,62 @@
+# Rust 项目精简 CI 质量闸门：格式检查、Clippy、构建、全量测试。
+# 按项目实际能力增删，不要无条件保留不适用的 job：
+#   - 桌面/GUI 项目：在 Ubuntu job 安装系统依赖（如 pkg-config、libfontconfig1-dev、
+#     libfreetype-dev、libxkbcommon-dev、libxkbcommon-x11-dev 等，按框架文档）；
+#   - 需要依赖许可证合规：另加 cargo-deny job（需先提供 deny.toml，固定 cargo-deny 版本）；
+#   - 多方言 ORM：附加 ci-integration-dialect.yml；
+#   - 含前端/文档站点：按项目需求另加 frontend / docs job（不要默认携带）。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    name: 格式与静态检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 检查代码格式
+        run: cargo fmt --all -- --check
+
+      - name: Clippy（拒绝任何警告）
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  build:
+    name: 构建
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 构建整个 workspace
+        run: cargo build --workspace --all-targets
+
+  test:
+    name: 全量测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 运行全部测试
+        run: cargo test --workspace

@@ -193,6 +193,24 @@ check:
 
 普通命令行工具或库若明确不需要 deb/rpm 发布，不强制添加 `[package.metadata.deb]` 与 `[package.metadata.generate-rpm]`；用户要求发布桌面安装包时再补充。
 
+## GitHub Actions 模板选择（按项目类型）
+
+Rust 工作流模板位于 `assets/ci/rust/`，由 AI 按项目类型选择并裁剪，不要全量复制（选择策略与踩坑详见 `references/ci-scaffold.md`）：
+
+| 项目场景 | CI 模板 | 发布模板 | 关键适配 |
+| --- | --- | --- | --- |
+| 仅 Linux 单平台 CLI/服务 | `ci.yml` | `release-linux-only.yml` | 仅构建 Linux x86_64，无 macOS/Windows/arm64 矩阵；需要 deb/rpm 时取消模板注释步骤 |
+| 跨平台 CLI（标准） | `ci.yml` | `release.yml` + `release-extra.yml`（需 loongarch64/riscv64 时） | 替换 `APP` 为真实包名；三平台 + Linux gnu/musl + deb/rpm |
+| 跨平台 CLI（矩阵加速） | `ci.yml` | `release-matrix.yml` | 仅 Linux 双原生 runner 矩阵 + macOS/Windows |
+| Cargo workspace 子目录二进制 | `ci.yml` | `release-workspace.yml` | 替换 `APP`、`APP_PATH`；遵循 workspace 打包踩坑 |
+| 桌面软件（GUI） | `ci.yml`（补 Linux GUI 系统依赖） | `release-desktop.yml` | 替换 `APP`、`APP_NAME`、`BUNDLE_ID`、`APP_ICON`；Linux 只产 gnu 的 deb/rpm/tar.xz，macOS 产 Universal .app（ad-hoc 签名），Windows 产 zip；按框架补系统依赖 |
+| Web 服务 | `ci.yml` | 通常不需要原生发布（用 Docker 工作流） | 需要裸机分发时再选单平台或跨平台模板 |
+| 多方言 ORM | `ci.yml` + `ci-integration-dialect.yml` | 按上述交付类型选一个 | 修改测试文件名与连接串 env 变量名 |
+
+- 一个项目只启用一个 release 工作流；`release-extra.yml` 必须与 `release.yml` 成对复制。
+- 桌面项目不要套用 CLI 跨平台模板（GUI 依赖系统库，不构建 musl）；单平台项目不要为了“齐全”添加 macOS/Windows job。
+- `ci.yml` 为精简基线（fmt/clippy/build/test）；前端、文档、cargo-deny、Java 测试依赖、桌面系统依赖等均按项目实际增删。
+
 ## 检查核对清单
 
 检查或补全 `Cargo.toml` 时逐项核对：
@@ -207,3 +225,4 @@ check:
 8. 仓库根目录是否存在 `prek.toml`，是否包含通用 `builtin` 钩子、Rust 本地 cargo 钩子及按需的 shellcheck 钩子；现有额外钩子是否保留。
 9. 仓库根目录 `.gitignore` 是否包含 `/target`、`/.env`、`/data`、`/site`、`__pycache__/`、`*.py[cod]`、`.venv/`；前端项目按需条目是否补充；已有规则是否保留。
 10. 仓库根目录 `justfile` 是否包含 `default`、`fmt`、`check` 任务且 `check` 与 `prek.toml` 的 cargo 钩子一致；已有任务是否保留。
+11. 若生成 GitHub Actions：是否按项目类型选择了正确的 CI/发布模板（单平台 Linux / 跨平台 CLI / 桌面 / workspace），替换全部 `APP` 等占位符并删除不适用的平台 job；桌面项目是否补充系统依赖与 `APP_NAME`/`BUNDLE_ID`/`APP_ICON`。
